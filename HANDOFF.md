@@ -3,19 +3,19 @@
 State of this repository for whoever picks it up next — human or agent.
 Updated at the end of each working session.
 
-**Last updated:** 2026-10-21
+**Last updated:** 2026-10-25
 
 ---
 
 ## Current state
 
-Clean. Last change: `sshfs-add-mount.sh` 1.1.0 accepts a path as its
-third argument and uses it as the mount point (see `CHANGELOG.md`,
-2026-10-21). Verified live on tc-vmh-03:
-`--ro --force dma64 /opt/proj ~/mnt/dma64` mounted. shellcheck wasn't
-run (not installed here). Nothing in flight.
-34 tracked markdown documents (29 guides, counted as in the README badge),
-5 shell scripts, 2 compose files.
+Clean. Last change: `kde-bell-mute.sh` + `kde-kwin-bell-mute.md` (see
+`CHANGELOG.md`, 2026-10-25), installed and verified live on this
+workstation. shellcheck wasn't run (not installed here). Nothing in flight.
+Open option: report the KWin 6.3.6 bug upstream (kaccessrc
+`SystemBell=false` doesn't stop the X11 bell sound).
+35 tracked markdown documents (30 guides, counted as in the README badge),
+6 shell scripts, 2 compose files.
 
 The collection is a set of Debian / MX Linux how-to guides plus a few
 standalone utilities. It is documentation-first: scripts exist only where
