@@ -17,7 +17,7 @@ sshfs-mount *args:
 printer-fix *args:
     ./cups-usb-printer-fix.sh {{args}}
 
-# silence the KWin system bell when KDE's switches don't (--install, --status, --remove)
+# turn the KWin system bell off for good, or back on (--off, --on, --status)
 bell-mute *args:
     ./kde-bell-mute.sh {{args}}
 
