@@ -6,7 +6,7 @@
 ![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux-A80030?style=flat-square&logo=debian&logoColor=white)
 ![Base](https://img.shields.io/badge/base-Trixie%20%2F%20Debian%2013-blue?style=flat-square)
 ![Desktop](https://img.shields.io/badge/desktop-KDE%20Plasma%206%20%7C%20XFCE-1D99F3?style=flat-square&logo=kde&logoColor=white)
-![Docs](https://img.shields.io/badge/docs-29%20guides%20%C2%B7%20768%20sections-success?style=flat-square)
+![Docs](https://img.shields.io/badge/docs-30%20guides%20%C2%B7%20768%20sections-success?style=flat-square)
 ![Shell](https://img.shields.io/badge/shell-bash-4EAA25?style=flat-square&logo=gnubash&logoColor=white)
 ![License](https://img.shields.io/badge/license-CC%20BY--SA%204.0-EF9421?style=flat-square&logo=creativecommons&logoColor=white)
 
@@ -129,6 +129,8 @@ debian-howto-guides/
 ├── cups-printer-usb-serial-fix.md             USB printer vanishes after reboot
 ├── cups-usb-printer-fix.sh                    ^ the automated fix for that
 ├── debian-wifi-rfkill-bringup.md              Wi-Fi "unavailable": rfkill + nmcli
+├── kde-kwin-bell-mute.md                      A ding that won't stop: KWin system bell
+├── kde-bell-mute.sh                           ^ the automated fix for that
 ├── linux-troubleshooting-guide.md             Diagnostic methodology (AI prompt)
 │
 ├── administer/
@@ -216,6 +218,7 @@ Each of these is scoped to one specific, reproducible failure.
 | A Pi or laptop server drops off the network, goes to sleep, or stays off after a power cut | [`debian-desktop-to-server.md`](debian-desktop-to-server.md) |
 | `ssh` keeps asking for a password, or `Could not resolve hostname` for an alias | [`debian-ssh-client-setup.md`](debian-ssh-client-setup.md) |
 | An sshfs mount freezes `ls` or the file manager, or says `Transport endpoint is not connected` | [`debian-sshfs-mounts.md`](debian-sshfs-mounts.md) |
+| A loud ding at random, sometimes every second, that turning off the KDE system bell doesn't stop | [`kde-kwin-bell-mute.md`](kde-kwin-bell-mute.md) |
 | Something else, and you need a method rather than an answer | [`linux-troubleshooting-guide.md`](linux-troubleshooting-guide.md) |
 
 </details>
@@ -263,7 +266,7 @@ Preserves operational knowledge that required investigation, debugging, or rever
 
 ## Scripts
 
-Five standalone Bash utilities. All are short enough to read before you run them — **please do.**
+Six standalone Bash utilities. All are short enough to read before you run them — **please do.**
 
 <details>
 <summary><b><code>ssh-add-host.sh</code></b> — add a host to <code>~/.ssh/config</code> and log in with a key</summary>
@@ -322,6 +325,22 @@ Diagnoses and repairs CUPS queues pinned to an unstable USB serial number — th
 - Every change is logged with the previous URI to `~/.cache/cups-usb-printer-fix.log`, so a fix is always reversible.
 - Refuses to strip the serial when two identical printers are attached — there, the serial is the only thing telling them apart.
 - Needs the `lpadmin` group to apply fixes; `--share` needs root.
+
+</details>
+
+<details>
+<summary><b><code>kde-bell-mute.sh</code></b> — silence the KWin system bell</summary>
+
+Mutes each KWin bell sound stream (`event.id = "bell"`) the moment it starts, for when KDE's own bell switches don't stop the ding. Nothing else is muted. Companion to [`kde-kwin-bell-mute.md`](kde-kwin-bell-mute.md).
+
+```bash
+./kde-bell-mute.sh --install   # autostart at login and start now
+./kde-bell-mute.sh --status    # installed? running? last mutes
+./kde-bell-mute.sh --remove    # stop and uninstall
+```
+
+- No root. Writes only `~/.local/bin/kde-bell-mute.sh` and `~/.config/autostart/kde-bell-mute.desktop`.
+- Reconnects if the audio server restarts. Logs to `~/.cache/kde-bell-mute.log`, capped at 1 MB.
 
 </details>
 

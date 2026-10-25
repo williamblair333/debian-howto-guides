@@ -13,6 +13,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 
 ---
 
+## 2026-10-25 — kde-bell-mute.sh: silence a KWin bell that won't turn off
+
+### Added
+- `kde-kwin-bell-mute.md` — how to find what is dinging (`pactl subscribe`
+  plus `dbus-monitor`), the five KDE/X switches that did *not* stop the
+  KWin 6.3.6 bell, and the fix.
+- `kde-bell-mute.sh` 1.0.0 — mutes each `event.id = "bell"` stream as it
+  starts; `--install` (autostart), `--status`, `--remove`. Reconnects after
+  an audio-server restart; log capped at 1 MB. `just bell-mute`.
+  Verified live: installed, then a KWin bell at 06:35:09 was logged as muted.
+
 ## 2026-10-21 — sshfs-add-mount.sh takes a path as the mount point
 
 ### Changed
