@@ -9,9 +9,10 @@ Updated at the end of each working session.
 
 ## Current state
 
-Clean. Last change: `kde-bell-mute.sh` + `kde-kwin-bell-mute.md` (see
-`CHANGELOG.md`, 2026-10-25), installed and verified live on this
-workstation. shellcheck wasn't run (not installed here). Nothing in flight.
+Clean. Last change: `kde-bell-mute.sh` 2.0.0 disables KWin's System Bell
+effect in `kwinrc` instead of running a watcher (see `CHANGELOG.md`,
+2026-10-25). Applied and verified live on this workstation; the 1.0.0
+watcher is uninstalled. shellcheck wasn't run (not installed here). Nothing in flight.
 Open option: report the KWin 6.3.6 bug upstream (kaccessrc
 `SystemBell=false` doesn't stop the X11 bell sound).
 35 tracked markdown documents (30 guides, counted as in the README badge),

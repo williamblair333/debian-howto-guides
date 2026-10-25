@@ -13,6 +13,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 
 ---
 
+## 2026-10-25 — kde-bell-mute.sh 2.0.0: a saved setting, not a watcher
+
+### Changed
+- `kde-bell-mute.sh` 2.0.0: `--off` / `--on` / `--status` toggle KWin's built-in
+  System Bell effect (`[Plugins] systembellEnabled` in `~/.config/kwinrc`) and
+  load or unload it live. It's a saved setting, so nothing keeps running. `--off`
+  removes the 1.0.0 watcher and autostart entry. Verified by ringing the X bell
+  directly with `XkbBell`: no stream with the effect off, a bell stream with it on.
+- `kde-kwin-bell-mute.md`: §2 names the effect as the player and adds the
+  working row; §3 is the two-command manual fix.
+
+### Removed
+- The 1.0.0 watcher (`--install`, `--remove`, `~/.cache/kde-bell-mute.log`).
+
 ## 2026-10-25 — kde-bell-mute.sh: silence a KWin bell that won't turn off
 
 ### Added

@@ -7,7 +7,8 @@ nothing.
 **Tested on:** Debian Trixie, Plasma 6.3.6, KWin 6.3.6 (X11), PipeWire with
 `pipewire-pulse`.
 
-**Fix in one line:** `./kde-bell-mute.sh --install` (or `just bell-mute --install`).
+**Fix in one line:** `./kde-bell-mute.sh --off` (or `just bell-mute --off`). It's a saved
+setting, nothing keeps running, and `--on` undoes it.
 
 ---
 
@@ -48,11 +49,12 @@ app's notification sound, which you mute in that app.
 > as a *new* stream when it plays a sound. If the ding comes with no new stream and no
 > notification, suspect whatever is already playing.
 
-## 2. Why the usual switches don't work
+## 2. What plays it, and why the usual switches don't work
 
 KWin receives the X11 bell (from `XBell`, a terminal's BEL character, or a Wine program
-calling `MessageBeep`) and plays the sound theme's `bell` sound itself. On KWin 6.3.6 the
-sound kept playing with **all** of these set:
+calling `MessageBeep`) and hands it to its built-in **System Bell** desktop effect
+(`systembell`), which plays the sound theme's `bell` through libcanberra. On KWin 6.3.6
+none of these stopped it:
 
 | Tried | Result |
 | :--- | :--- |
@@ -61,47 +63,46 @@ sound kept playing with **all** of these set:
 | `xset b off` (bell volume 0) | still dings |
 | `~/.config/kwin.notifyrc` `[Event/bell] Action=` + `qdbus org.kde.KWin /KWin reconfigure` | still dings |
 | Silent `bell.oga` / `bell-window-system.oga` in `~/.local/share/sounds/{ocean,freedesktop}/stereo/` | still dings |
+| **`~/.config/kwinrc` `[Plugins] systembellEnabled=false`** + unload the effect | **silent** |
 
-That looks like an upstream KWin bug worth reporting. Until it's fixed, mute the
-stream itself.
+That `SystemBell=false` is ignored looks like an upstream KWin bug worth reporting.
 
-## 3. The fix: mute every bell stream as it starts
+## 3. The fix: turn the System Bell effect off
 
-[`kde-bell-mute.sh`](kde-bell-mute.sh) runs `pactl subscribe`, and when a new stream
-carrying `event.id = "bell"` appears, it mutes that stream straight away with
-`pactl set-sink-input-mute`. Only bell streams are touched: notification sounds, music
-and games play as normal.
+By hand, no script needed:
 
 ```bash
-./kde-bell-mute.sh --install   # copy to ~/.local/bin, autostart at login, start now
-./kde-bell-mute.sh --status    # installed? running? last mutes (exit 1 if not)
-./kde-bell-mute.sh --remove    # stop it and delete the autostart entry and the copy
-./kde-bell-mute.sh             # run in the foreground to watch it work; Ctrl-C stops
+kwriteconfig6 --file kwinrc --group Plugins --key systembellEnabled false   # saved for every login
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect systembell   # and right now
 ```
 
-- The mute lands a few milliseconds after the stream opens, so at worst you hear a
-  tiny click instead of a ding.
-- If the audio server restarts, the watcher reconnects after 2 seconds.
-- Mutes go to `~/.cache/kde-bell-mute.log`, trimmed to the last 1000 lines once it
-  passes 1 MB.
-- Files it writes: `~/.local/bin/kde-bell-mute.sh` and
-  `~/.config/autostart/kde-bell-mute.desktop`. Nothing else.
+Or with [`kde-bell-mute.sh`](kde-bell-mute.sh), which does the same and checks it:
+
+```bash
+./kde-bell-mute.sh --off      # no bell sound, now and after every login
+./kde-bell-mute.sh --status   # saved setting + live state (exit 1 if the bell is on)
+./kde-bell-mute.sh --on       # bell back
+```
+
+Only the bell goes quiet. Notification sounds, music and games are untouched.
+
+`--off` also removes the always-running watcher that version 1.0.0 of the script installed
+(`~/.config/autostart/kde-bell-mute.desktop`), since it's no longer needed.
 
 ### Verify
 
 ```bash
-./kde-bell-mute.sh --status
-# wait for the next (now silent) bell, then:
-tail -n 2 ~/.cache/kde-bell-mute.log    # expect: "muted bell #NNNN"
+./kde-bell-mute.sh --status     # expect: bell is off
 ```
+
+Then run the stream logger from §1 for a while: no more `event.id = "bell"` lines from KWin.
+The fix was checked by ringing the X bell directly (`XkbBell`): with the effect unloaded no
+stream appeared; with it loaded, a bell stream appeared at once.
 
 ## 4. Then find who is ringing the bell
 
-Muting hides the noise; it doesn't explain it. A bell every second or two is far more than
+Silencing hides the noise; it doesn't explain it. A bell every second or two is far more than
 any normal app makes. In the case this guide comes from, the bursts lined up with an
 automation tool clicking through a Windows game running under Wine: Wine turns the game's
-"invalid action" beep into an X bell. Pause the suspect for a few seconds and watch whether
-`muted bell` lines stop appearing in the log.
-
-If a KWin update ever renames the event, the watcher silently stops matching and the
-ding comes back. Re-run the logger from §1 and update the `event.id` match in the script.
+"invalid action" beep into an X bell. Turn the bell back on briefly (`--on`), pause the
+suspect, and listen.

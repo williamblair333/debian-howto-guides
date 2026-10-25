@@ -130,7 +130,7 @@ debian-howto-guides/
 ├── cups-usb-printer-fix.sh                    ^ the automated fix for that
 ├── debian-wifi-rfkill-bringup.md              Wi-Fi "unavailable": rfkill + nmcli
 ├── kde-kwin-bell-mute.md                      A ding that won't stop: KWin system bell
-├── kde-bell-mute.sh                           ^ the automated fix for that
+├── kde-bell-mute.sh                           ^ the one-command fix for that
 ├── linux-troubleshooting-guide.md             Diagnostic methodology (AI prompt)
 │
 ├── administer/
@@ -329,18 +329,18 @@ Diagnoses and repairs CUPS queues pinned to an unstable USB serial number — th
 </details>
 
 <details>
-<summary><b><code>kde-bell-mute.sh</code></b> — silence the KWin system bell</summary>
+<summary><b><code>kde-bell-mute.sh</code></b> — turn the KWin system bell off for good</summary>
 
-Mutes each KWin bell sound stream (`event.id = "bell"`) the moment it starts, for when KDE's own bell switches don't stop the ding. Nothing else is muted. Companion to [`kde-kwin-bell-mute.md`](kde-kwin-bell-mute.md).
+Disables KWin's built-in System Bell effect, which plays the X11 bell even when KDE's own bell switches are off. Saved in `~/.config/kwinrc`, so it lasts across logins with nothing left running. Companion to [`kde-kwin-bell-mute.md`](kde-kwin-bell-mute.md).
 
 ```bash
-./kde-bell-mute.sh --install   # autostart at login and start now
-./kde-bell-mute.sh --status    # installed? running? last mutes
-./kde-bell-mute.sh --remove    # stop and uninstall
+./kde-bell-mute.sh --off      # bell off, now and at every login
+./kde-bell-mute.sh --status   # exit 1 if the bell is on
+./kde-bell-mute.sh --on       # bell back
 ```
 
-- No root. Writes only `~/.local/bin/kde-bell-mute.sh` and `~/.config/autostart/kde-bell-mute.desktop`.
-- Reconnects if the audio server restarts. Logs to `~/.cache/kde-bell-mute.log`, capped at 1 MB.
+- No root. Changes one key: `[Plugins] systembellEnabled` in `~/.config/kwinrc`.
+- `--off` also removes the always-running watcher that version 1.0.0 installed.
 
 </details>
 
