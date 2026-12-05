@@ -13,6 +13,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 
 ---
 
+## 2026-12-05 — desktop-to-server: a sysVinit path for sleep and lid
+
+### Added
+- `debian-desktop-to-server.md` §4 "MX on sysVinit": how to check whether the box
+  suspended, how to make the standalone `systemd-logind` (or `elogind`) refuse sleep and
+  ignore the lid, the KDE Plasma 5 and Xfce power-manager settings, the TLP Wi-Fi
+  override, and the pitfalls hit on the way. §14 gained sysVinit checks. Found on an
+  MX 23 KDE laptop (sysVinit) whose SSH kept dropping: §4's `systemctl mask` had
+  silently done nothing and the laptop suspended to RAM whenever it was left alone.
+
+---
+
 ## 2026-10-25 — kde-bell-mute.sh 2.0.0: a saved setting, not a watcher
 
 ### Changed
