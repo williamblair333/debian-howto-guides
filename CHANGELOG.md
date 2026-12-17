@@ -50,8 +50,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
   (`service ssh reload` when `systemctl` isn't there).
 - With `ssh.socket` active (Debian 13), `systemctl reload ssh` kills sshd:
   after SIGHUP it can't bind port 22 and exits with `fatal: Cannot bind any
-  address`. Found on the first real `--apply`, on tc-vmh-01. It happened again
-  during `--harden-ssh` with the socket disabled. So on systemd, the script and
+  address`. This is Debian bug #1128329. Found on the first real `--apply`, on
+  tc-vmh-01. It happened again during `--harden-ssh`. The socket was disabled
+  by then, but sshd had been started while the socket was still active. So on systemd, the script and
   `ssh-add-host.sh --harden` now always restart sshd and never reload it.
   Debian's `KillMode=process` keeps open sessions. The script checks that sshd
   is up afterwards; if it isn't, it stops with recovery steps. The §6 warning

@@ -215,7 +215,7 @@ systemctl is-active ssh       # active
 **sysVinit**: `sudo update-rc.d ssh enable && sudo service ssh start`, and `sudo service ssh reload` wherever this guide says `systemctl restart ssh`.
 
 > [!WARNING]
-> **On systemd, never `reload` ssh. It can kill sshd.** A reload sends SIGHUP. sshd restarts itself, fails to bind port 22 and exits with `fatal: Cannot bind any address`. On tc-vmh-01 (Debian 13, OpenSSH 10.0) this happened twice on 2026-12-17. The first time, `ssh.socket` was holding port 22. The second time, the socket was disabled and sshd was listening on its own.
+> **On systemd, never `reload` ssh. It can kill sshd.** When `ssh.socket` starts sshd, sshd inherits the socket's hold on port 22. A reload sends SIGHUP, sshd restarts itself, loses that hold and exits with `fatal: Cannot bind any address`. Because that exit code is 255, systemd doesn't restart it. This is [Debian bug #1128329](https://bugs.debian.org/1128329). Disabling the socket isn't enough: an sshd started while the socket was active still dies on its next reload. On tc-vmh-01 (Debian 13, OpenSSH 10.0) it happened twice on 2026-12-17. A reload worked there once sshd had been restarted with the socket off.
 > - Use `sudo systemctl restart ssh`. Open sessions survive it, because Debian's `ssh.service` has `KillMode=process`.
 > - Already dead: `sudo systemctl reset-failed ssh && sudo systemctl start ssh`. If that says `Cannot bind any address`, `sudo systemctl restart ssh.socket`. Your open sessions keep working meanwhile.
 >
@@ -546,7 +546,7 @@ First real `--apply`: tc-vmh-01 (Debian 13, systemd, Wi-Fi, SDDM autologin), 202
 - At §6, `systemctl reload ssh` killed sshd: `ssh.socket` held port 22 (warning in §6), and the run stopped there.
 - Open sessions and new logins kept working through the socket. Recovered by hand, and the socket was disabled.
 - The second run did §7–§13. On MX, unattended upgrades needed a `99` apt file, because MX's own `51` file switches them off. `--check` then reported every item as OK or n/a, apart from the two that need `--harden-ssh`.
-- `--harden-ssh` hit the same failure: `reload` killed sshd again, this time with the socket disabled. sshd was brought back with `reset-failed` and `start`. The hardening took effect, and key login still worked.
+- `--harden-ssh` hit the same failure: `reload` killed sshd again. The socket was disabled by then, but sshd had been started while it was still active, a second before it closed, so sshd still had the socket's hold on port 22. sshd was brought back with `reset-failed` and `start`. The hardening took effect, and key login still worked. A test reload afterwards, with sshd now binding the port itself, worked.
 - On systemd, the script now always restarts sshd instead of reloading it, and checks that sshd is up afterwards.
 
 **Not run end-to-end for this guide**: the whole procedure on one real laptop or Pi, the §14 block on a converted box, the sysVinit watchdog daemon and chrony steps, and the vendor BIOS setting names in §10, which vary by model and firmware version. Treat §10–§12 as a checklist of what to look for, not exact menu paths.

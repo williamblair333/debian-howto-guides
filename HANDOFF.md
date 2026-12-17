@@ -65,9 +65,17 @@ defaults backup, and the Xfce lid tweak gated on a yes. One more claim didn't re
 - Fix: on systemd, the script and `ssh-add-host.sh --harden` always restart
   sshd and never reload it. 45/45 tests pass. With the old socket-only condition
   put back, 3 tests fail.
-- Root cause not confirmed. sshd's SIGHUP re-exec can't bind port 22 even with
-  no socket (openssh-server 1:10.0p1-7+deb13u4). This may be a Debian bug worth
-  reporting.
+- **Root cause confirmed:** Debian bug #1128329.
+  - When `ssh.socket` starts sshd, sshd inherits the socket's hold on port 22.
+    A SIGHUP re-exec loses it and sshd exits 255, which
+    `RestartPreventExitStatus` covers, so systemd leaves it dead.
+  - The 12:13 sshd had been started at 08:17:32, while the socket was still
+    active (it closed at 08:17:33). The journal shows it listening only on `::`,
+    which fits an inherited socket.
+  - Test at 12:34: the sshd started at 12:13:50 binds 0.0.0.0 and :: itself.
+    Its reload survived, and a fresh login worked.
+  - Already reported upstream, so there's nothing to file. Always restarting
+    stays the fix.
 - Open: the concurrency LOW from the pre-mortem. `--undo` takes no lock, but
   `--apply` does.
 

@@ -942,12 +942,15 @@ sshd_validate_or_revert() {
 }
 
 # Make sshd take a new config, and prove it's still up afterwards.
-# On systemd, never reload ssh: the reload (SIGHUP) makes sshd re-exec, and
-# the re-exec fails with "fatal: Cannot bind any address", which kills sshd.
-# On tc-vmh-01 (Debian 13, openssh 1:10.0p1, 2026-12-17) that happened twice:
-# once with ssh.socket holding port 22, and again with the socket disabled and
-# sshd listening on its own. Restart instead: Debian's ssh.service has
-# KillMode=process, so open sessions survive it. sysVinit keeps the reload.
+# On systemd, never reload ssh. An sshd that ssh.socket started inherits the
+# socket's port-22 fd. A reload (SIGHUP) makes sshd re-exec, the re-exec loses
+# that fd, and sshd exits with "fatal: Cannot bind any address". Exit 255 is
+# in RestartPreventExitStatus, so systemd leaves it dead. This is Debian bug
+# #1128329. It hits even after ssh.socket is disabled, until sshd is restarted
+# without the socket. tc-vmh-01 (2026-12-17) died this way twice, and a reload
+# survived there once sshd bound port 22 itself. We can't cheaply tell which
+# kind of sshd is running, so we always restart: KillMode=process keeps open
+# sessions. sysVinit keeps the reload.
 # Returns 1, after printing how to recover, if sshd ended up down.
 ssh_apply_config() {
     if [[ "$INIT" == systemd ]]; then

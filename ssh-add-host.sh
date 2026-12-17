@@ -244,9 +244,10 @@ printf '%s\n' '# Written by ssh-add-host.sh --harden' \
     'PasswordAuthentication no' 'KbdInteractiveAuthentication no' \
     'PermitRootLogin no' > "$f"
 if ! sshd -t; then rm -f "$f"; echo 'sshd -t failed; change reverted' >&2; exit 1; fi
-# On systemd, a reload makes sshd re-exec and fail to bind port 22 ("Cannot
-# bind any address"), killing it, with or without ssh.socket (tc-vmh-01,
-# Debian 13). Restart instead: KillMode=process keeps open sessions.
+# On systemd, a reload kills an sshd that ssh.socket started ("Cannot bind
+# any address", Debian bug #1128329). That stays true after the socket is
+# disabled, until sshd is restarted. Restart instead: KillMode=process keeps
+# open sessions.
 if [ -d /run/systemd/system ]; then systemctl restart ssh 2>/dev/null || systemctl restart sshd
 else service ssh reload; fi   # sysVinit
 sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
