@@ -13,6 +13,14 @@ ssh-host *args:
 sshfs-mount *args:
     ./sshfs-add-mount.sh {{args}}
 
+# turn THIS machine into an always-on server (--check, --apply, --undo; -n to preview)
+server *args:
+    ./desktop-to-server.sh {{args}}
+
+# run the bats test suite
+test:
+    bats tests/
+
 # diagnose/fix a USB printer that vanishes after reboot (--check, --fix, --create, --test)
 printer-fix *args:
     ./cups-usb-printer-fix.sh {{args}}

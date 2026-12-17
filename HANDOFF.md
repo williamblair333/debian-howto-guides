@@ -3,20 +3,80 @@
 State of this repository for whoever picks it up next — human or agent.
 Updated at the end of each working session.
 
-**Last updated:** 2026-10-25
+**Last updated:** 2026-12-17
 
 ---
 
 ## Current state
 
-Clean. Last change: `kde-bell-mute.sh` 2.0.0 disables KWin's System Bell
-effect in `kwinrc` instead of running a watcher (see `CHANGELOG.md`,
-2026-10-25). Applied and verified live on this workstation; the 1.0.0
-watcher is uninstalled. shellcheck wasn't run (not installed here). Nothing in flight.
-Open option: report the KWin 6.3.6 bug upstream (kaccessrc
-`SystemBell=false` doesn't stop the X11 bell sound).
-35 tracked markdown documents (30 guides, counted as in the README badge),
-6 shell scripts, 2 compose files.
+**In flight:** branch `feat/desktop-to-server-script`, committed and opened as
+a Gitea PR on 2026-12-17 (William: "just do it").
+
+- `desktop-to-server.sh` 1.0.0: does `debian-desktop-to-server.md` §2–§13 on
+  the machine being converted, on systemd or sysVinit + elogind.
+  `--check` / `--apply` (`-n`, `-y`) / `--undo`, plus `--new-host-keys` for
+  machines cloned from one image (requested by the mtw2 session for
+  tc-vmh-01/02, which shared a host key).
+- `tests/desktop-to-server.bats`: 45 hermetic tests; `just test`.
+- `debian-desktop-to-server.md`: sysVinit blocks throughout. This covers
+  `requests/inbox/2026-12-05-desktop-to-server-sysvinit.md` (lvo-330 has since
+  moved to systemd; sysVinit stays supported on purpose).
+- `STANDARDS.md`: the expert bar, 11 standards and 3 untested ideas. Top open
+  gaps: `clean-machine-run` and `lint-gate`.
+- `ssh-add-host.sh --harden`: restarts sshd on systemd and reloads it on sysVinit.
+
+**Verified:** shellcheck clean (both scripts). 45/45 bats tests pass.
+Mutation checks: the suite fails without `shopt -s lastpipe` (4 tests), with
+the stderr-swallowing `exec` (5) and without the decline return in the ssh
+step (1). A real `--check` and `--apply -n` on dma64 (a workstation, sudo
+disabled) reported correctly and wrote nothing. An agy (Gemini) review found 9
+real defects. Seven are fixed outright; two only partly, by choice. `--undo` keeps
+`/var/log/journal`, since deleting it deletes logs. It also leaves the services
+`--apply` enabled running alongside their packages, since disabling ssh could
+lock out the next login. Four fixes have new tests (unknown `--con`, declining
+the ssh install, grub and battery undo). The untested five: WoL with no
+connection, journald and fail2ban restart on undo, the NTP undo, the ufw
+defaults backup, and the Xfce lid tweak gated on a yes. One more claim didn't reproduce:
+`set -e` isn't inherited inside `$( )`.
+
+**First real run:** `--apply` on tc-vmh-01, 2026-12-17.
+- §2–§5 worked.
+- At §6, `systemctl reload ssh` killed sshd because `ssh.socket` held port 22.
+  William recovered it and disabled the socket.
+- The script now restarts sshd in socket mode and checks that it's still up
+  afterwards, with a test and a mutation check.
+- The rerun from §7 on is still to do.
+
+**Paused 2026-12-17 ~08:40** (William: stop until the codex/agy quotas are back).
+- **Second real run, on tc-vmh-01:** §7–§13 done. On MX, unattended upgrades
+  needed the `99desktop-to-server-periodic` file, and it's now live there
+  (`apt-config` says "1").
+- `--check` then still FAILed it. Cause: `apt-config dump | grep -q` under
+  pipefail SIGPIPEs. Fixed locally, with a test that a mutation check confirms
+  catches it; 44/44 pass.
+- **Resumed 12:03.** The fixed script is on tc-vmh-01. `--check` there: every item
+  is OK or n/a, watchdog armed and no reboot pending. The only FAILs are password
+  and root login, which need `--harden-ssh`. The CHANGELOG has the pipefail fix.
+- **`--harden-ssh` on tc-vmh-01 (12:13, William: "just do it").** `reload` killed
+  sshd again, this time with `ssh.socket` disabled. I brought it back from a
+  still-open multiplexed session with `reset-failed` and `start`. `sshd -T` now
+  shows passwordauthentication, kbdinteractiveauthentication and
+  permitrootlogin all `no`. A fresh key login (`ControlPath=none`) works.
+- Fix: on systemd, the script and `ssh-add-host.sh --harden` always restart
+  sshd and never reload it. 45/45 tests pass. With the old socket-only condition
+  put back, 3 tests fail.
+- Root cause not confirmed. sshd's SIGHUP re-exec can't bind port 22 even with
+  no socket (openssh-server 1:10.0p1-7+deb13u4). This may be a Debian bug worth
+  reporting.
+- Open: the concurrency LOW from the pre-mortem. `--undo` takes no lock, but
+  `--apply` does.
+
+**Not verified:** the sysVinit path on real MX;
+the sysVinit watchdog-daemon and chrony steps; whether elogind re-reads its
+config on `SIGHUP` at once.
+
+35 tracked markdown documents before this branch (30 guides, counted as in the
+README badge), now 7 shell scripts, 2 compose files.
 
 The collection is a set of Debian / MX Linux how-to guides plus a few
 standalone utilities. It is documentation-first: scripts exist only where
@@ -92,7 +152,7 @@ Nothing is blocked. These are genuinely optional.
 | `debian-wifi-rfkill-bringup.md` on Trixie | **Tested on Debian 11 only.** Re-run on Debian 13 / MX 25 (Xfce and Plasma 6): confirm `NetworkManager.state` `WirelessEnabled=`, the Plasma 6 shell restart, and the MX `nm-applet` package name, then update the guide's §9. |
 | `ssh-add-host.sh` live run | **Never run against a real host.** Run `./ssh-add-host.sh -n <alias> <ip> <user>` first, then for real against the Pi, then `--harden`; update the SSH guide's §8. |
 | `sshfs-add-mount.sh` on a real host | **Tested against a local throwaway sshd only.** Mount from the Pi with `--persist`, pull the network for a minute, confirm it recovers; try `--boot` across a reboot; update the guide's §9. |
-| `debian-desktop-to-server.md` on hardware | **Not field-tested.** Run it on the Pi (the one with the power-save trouble) and on a laptop; run the §14 block; fix BIOS setting names in §10 from what you actually see; update §15. |
+| `debian-desktop-to-server.md` / `desktop-to-server.sh` on hardware | **Not field-tested.** On lvo-330 and the Pi: `./desktop-to-server.sh --apply -n`, then `--apply`, reboot, `--check`, then the plug-pull test. Also an MX VM booted with sysVinit (STANDARDS `clean-machine-run`). Fix BIOS setting names in §10 from what you actually see; update §15. |
 | `CHANGELOG.md` pre-2026-08 entries | Reconstructed coarsely from commit messages. The early history is `Add files via upload` with no detail to recover. Not worth backfilling further. |
 
 ---

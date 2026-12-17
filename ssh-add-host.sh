@@ -244,7 +244,11 @@ printf '%s\n' '# Written by ssh-add-host.sh --harden' \
     'PasswordAuthentication no' 'KbdInteractiveAuthentication no' \
     'PermitRootLogin no' > "$f"
 if ! sshd -t; then rm -f "$f"; echo 'sshd -t failed; change reverted' >&2; exit 1; fi
-systemctl reload ssh 2>/dev/null || systemctl reload sshd
+# On systemd, a reload makes sshd re-exec and fail to bind port 22 ("Cannot
+# bind any address"), killing it, with or without ssh.socket (tc-vmh-01,
+# Debian 13). Restart instead: KillMode=process keeps open sessions.
+if [ -d /run/systemd/system ]; then systemctl restart ssh 2>/dev/null || systemctl restart sshd
+else service ssh reload; fi   # sysVinit
 sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
 EOF
 )"
@@ -257,7 +261,7 @@ EOF
     if key_login_works "$alias"; then
         ok "Key login still works after hardening"
     else
-        die "Key login FAILED after hardening. From an open session or the console: sudo rm /etc/ssh/sshd_config.d/10-keys-only.conf && sudo systemctl reload ssh" 1
+        die "Key login FAILED after hardening. From an open session or the console: sudo rm /etc/ssh/sshd_config.d/10-keys-only.conf && sudo service ssh reload" 1
     fi
 }
 
