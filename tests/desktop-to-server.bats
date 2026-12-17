@@ -180,12 +180,59 @@ called() { grep -qF -- "$1" "$CALLS"; }
     [[ "$output" == *"OK    sleep blocked"* ]]
 }
 
-@test "sleep (sysVinit, no elogind): says so and writes nothing" {
+@test "sleep (sysVinit, no logind at all): says so and writes nothing" {
     export D2S_INIT=sysvinit
     run "$SCRIPT" --apply -y --only sleep
     [ "$status" -eq 0 ]
-    [[ "$output" == *"No elogind"* ]]
+    [[ "$output" == *"No logind"* ]]
     [ ! -e "$R/etc/elogind" ]
+    [ ! -e "$R/etc/systemd/sleep.conf.d" ]
+}
+
+@test "sleep (sysVinit + standalone systemd-logind, MX 23): systemd drop-ins, SIGHUP, no masking (PR #16)" {
+    export D2S_INIT=sysvinit
+    echo systemd-logind >"$R/.procs"
+    run "$SCRIPT" --apply -y --only sleep
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"systemd-logind running on its own"* ]]
+    grep -qx 'AllowSuspend=no' "$R/etc/systemd/sleep.conf.d/90-server.conf"
+    grep -qx 'HandleLidSwitch=ignore' "$R/etc/systemd/logind.conf.d/90-server.conf"
+    called "pkill -HUP -x systemd-logind"
+    ! called "systemctl mask"
+    [ ! -e "$R/etc/elogind" ]
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    sleep blocked"* ]]
+    : >"$CALLS"
+    run "$SCRIPT" --undo -y
+    [ "$status" -eq 0 ]
+    [ ! -e "$R/etc/systemd/sleep.conf.d/90-server.conf" ]
+    [ ! -e "$R/etc/systemd/logind.conf.d/90-server.conf" ]
+    called "pkill -HUP -x systemd-logind"
+}
+
+@test "sleep (sysVinit, both installed, elogind the one running): elogind path, not systemd's" {
+    # MX ships the systemd package even on sysVinit: the binary alone proves nothing.
+    export D2S_INIT=sysvinit
+    mkdir -p "$R/lib/systemd"
+    printf '#!/bin/sh\n' >"$R/lib/systemd/systemd-logind"; chmod +x "$R/lib/systemd/systemd-logind"
+    echo elogind >>"$R/.pkgs"
+    echo elogind-daemon >"$R/.procs"
+    run "$SCRIPT" --apply -y --only sleep
+    [ "$status" -eq 0 ]
+    grep -qx 'AllowSuspend=no' "$R/etc/elogind/sleep.conf.d/90-server.conf"
+    [ ! -e "$R/etc/systemd/sleep.conf.d" ]
+    called "pkill -HUP -x elogind-daemon"
+}
+
+@test "sleep (sysVinit, systemd-logind installed but not running): systemd drop-ins, applies at boot" {
+    export D2S_INIT=sysvinit
+    mkdir -p "$R/lib/systemd"
+    printf '#!/bin/sh\n' >"$R/lib/systemd/systemd-logind"; chmod +x "$R/lib/systemd/systemd-logind"
+    run "$SCRIPT" --apply -y --only sleep
+    [ "$status" -eq 0 ]
+    grep -qx 'AllowSuspend=no' "$R/etc/systemd/sleep.conf.d/90-server.conf"
+    ! called "pkill"
+    [[ "$output" == *"next boot"* ]]
 }
 
 # --------------------------------------------------------------- headless ----

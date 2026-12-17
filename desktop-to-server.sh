@@ -417,6 +417,26 @@ elogind_name() {
     return 0
 }
 
+# Who decides on sleep, lid and idle:
+#   systemd     systemd is PID 1
+#   standalone  sysVinit, with systemd-logind running on its own. MX 23 KDE
+#               does this (/lib/systemd/systemd-logind, PR #16, 2026-12-05)
+#   elogind     sysVinit + elogind (lvo-330, 2026-12-05)
+#   none        neither: acpid or the desktop decide
+# MX ships the systemd package even when booted with sysVinit, so the logind
+# binary alone proves nothing. The running daemon decides first.
+logind_kind() {
+    if [[ "$INIT" == systemd ]]; then echo systemd
+    elif pgrep -x systemd-logind >/dev/null; then echo standalone
+    elif [[ -n "$(elogind_name)" ]] || has_pkg elogind; then echo elogind
+    elif [[ -x "$ROOT/lib/systemd/systemd-logind" || -x "$ROOT/usr/lib/systemd/systemd-logind" ]]; then echo standalone
+    else echo none; fi
+}
+# The daemon to SIGHUP after a config change, if one is running.
+logind_daemon() {
+    if pgrep -x systemd-logind >/dev/null; then echo systemd-logind; else elogind_name; fi
+}
+
 # ------------------------------------------------------ service handling ----
 svc_enable_now() {
     if [[ "$INIT" == systemd ]]; then
@@ -458,6 +478,7 @@ SLEEP_TARGETS=(sleep.target suspend.target hibernate.target hybrid-sleep.target 
 # 90-: drop-ins from every folder sort together by name and the last one
 # wins, so this beats any vendor drop-in (those use 10-40).
 LOGIND_SYSTEMD=/etc/systemd/logind.conf.d/90-server.conf
+SLEEP_SYSTEMD=/etc/systemd/sleep.conf.d/90-server.conf
 LOGIND_ELOGIND=/etc/elogind/logind.conf.d/90-server.conf
 SLEEP_ELOGIND=/etc/elogind/sleep.conf.d/90-server.conf
 LOGIND_KEYS=(HandleLidSwitch=ignore HandleLidSwitchExternalPower=ignore HandleLidSwitchDocked=ignore
@@ -486,20 +507,27 @@ ini_value() {
     printf '%s' "$v"
 }
 
-logind_main() { if [[ "$INIT" == systemd ]]; then echo /etc/systemd/logind.conf; else echo /etc/elogind/logind.conf; fi; }
+logind_main() {
+    case "$(logind_kind)" in
+        systemd|standalone) echo /etc/systemd/logind.conf ;;
+        *)                  echo /etc/elogind/logind.conf ;;
+    esac
+}
 
 check_sleep() {
-    if [[ "$INIT" == systemd ]]; then
-        local t
-        for t in "${SLEEP_TARGETS[@]}"; do
-            [[ "$(systemctl is-enabled "$t" 2>/dev/null)" == masked ]] || return 1
-        done
-        return 0
-    fi
-    has_pkg elogind || return 1
-    local kv
+    local t kv sleep_main
+    case "$(logind_kind)" in
+        systemd)
+            for t in "${SLEEP_TARGETS[@]}"; do
+                [[ "$(systemctl is-enabled "$t" 2>/dev/null)" == masked ]] || return 1
+            done
+            return 0 ;;
+        standalone) sleep_main=/etc/systemd/sleep.conf ;;
+        elogind)    sleep_main=/etc/elogind/sleep.conf ;;
+        *)          return 1 ;;
+    esac
     for kv in "${SLEEP_KEYS[@]}"; do
-        [[ "$(ini_value /etc/elogind/sleep.conf "${kv%%=*}")" == no ]] || return 1
+        [[ "$(ini_value "$sleep_main" "${kv%%=*}")" == no ]] || return 1
     done
 }
 check_lid() {
@@ -784,23 +812,35 @@ step_sleep() {
         [[ -f "$f" ]] && grep -qi 'lid' "$f" && grep -qiE 'suspend|pm-' "$f" \
             && warn "acpid suspends on lid close by itself: ${f#"$ROOT"}. Comment out its action= line."
     done
-    if [[ "$INIT" != systemd ]] && ! has_pkg elogind; then
-        warn "No elogind: nothing here can block sleep; lid and power events go to acpid or the desktop."
-        warn "Install elogind, or boot with systemd (MX: the GRUB menu or MX Boot Options)."
+    local kind
+    kind="$(logind_kind)"
+    if [[ "$kind" == none ]]; then
+        warn "No logind (neither systemd-logind nor elogind): nothing here can block sleep;"
+        warn "lid and power events go to acpid or the desktop. Install elogind, or boot with"
+        warn "systemd (MX: the GRUB menu or MX Boot Options)."
         return 0
     fi
     if ! $need; then
         ok "Sleep, lid and idle already handled"
     else
-        if [[ "$INIT" == systemd ]]; then
-            info "Plan: mask ${SLEEP_TARGETS[*]},"
-            info "      and write $LOGIND_SYSTEMD (lid, sleep keys and idle ignored)."
-        else
-            info "Plan: write $SLEEP_ELOGIND (refuse every sleep)"
-            info "      and $LOGIND_ELOGIND (lid, sleep keys and idle ignored)."
-        fi
+        case "$kind" in
+            systemd)
+                info "Plan: mask ${SLEEP_TARGETS[*]},"
+                info "      and write $LOGIND_SYSTEMD (lid, sleep keys and idle ignored)." ;;
+            standalone)
+                info "sysVinit with systemd-logind running on its own (as on MX 23)."
+                info "Plan: write $SLEEP_SYSTEMD (refuse every sleep)"
+                info "      and $LOGIND_SYSTEMD (lid, sleep keys and idle ignored)." ;;
+            elogind)
+                info "Plan: write $SLEEP_ELOGIND (refuse every sleep)"
+                info "      and $LOGIND_ELOGIND (lid, sleep keys and idle ignored)." ;;
+        esac
         if confirm "Block sleep?"; then
-            if [[ "$INIT" == systemd ]]; then sleep_systemd; else sleep_elogind; fi
+            case "$kind" in
+                systemd)    sleep_systemd ;;
+                standalone) sleep_dropins "$SLEEP_SYSTEMD" "$LOGIND_SYSTEMD" ;;
+                elogind)    sleep_dropins "$SLEEP_ELOGIND" "$LOGIND_ELOGIND" ;;
+            esac
             ok "Sleep blocked"
         else
             DECLINED=true
@@ -841,19 +881,21 @@ sleep_systemd() {
     fi
 }
 
-sleep_elogind() {
+# sysVinit: no targets to mask, so logind itself must refuse sleep. Used for
+# elogind and for a standalone systemd-logind alike: same keys, other folders.
+sleep_dropins() {
     CHANGED=false
-    { echo "$MARK (§4)"; echo "[Sleep]"; printf '%s\n' "${SLEEP_KEYS[@]}"; } | write_file "$SLEEP_ELOGIND"
-    { echo "$MARK (§4)"; echo "[Login]"; printf '%s\n' "${LOGIND_KEYS[@]}"; } | write_file "$LOGIND_ELOGIND"
+    { echo "$MARK (§4)"; echo "[Sleep]"; printf '%s\n' "${SLEEP_KEYS[@]}"; } | write_file "$1"
+    { echo "$MARK (§4)"; echo "[Login]"; printf '%s\n' "${LOGIND_KEYS[@]}"; } | write_file "$2"
     $CHANGED || return 0
-    # SIGHUP re-reads the config. Never restart elogind: that ends every session.
+    # SIGHUP re-reads the config. Never restart logind: that ends every session.
     local name
-    name="$(elogind_name)"
+    name="$(logind_daemon)"
     if [[ -n "$name" ]]; then
         run pkill -HUP -x "$name" || true
     else
-        warn "elogind isn't running: the settings apply when it starts (next boot)"
-        REBOOT_FOR+=("elogind settings")
+        warn "logind isn't running: the settings apply when it starts (next boot)"
+        REBOOT_FOR+=("logind settings")
     fi
 }
 
@@ -1459,7 +1501,7 @@ do_undo() {
             *)              warn "Unknown manifest line, left alone: $line" ;;
         esac
         case "$arg" in
-            /etc/systemd/logind.conf*|/etc/elogind/*) reload_logind=true ;;
+            /etc/systemd/logind.conf*|/etc/systemd/sleep.conf*|/etc/elogind/*) reload_logind=true ;;
             /etc/ssh/*)                  reload_ssh=true ;;
             /etc/default/grub)           after+=(grub) ;;
             /etc/systemd/journald.conf*) after+=(journald) ;;
@@ -1482,7 +1524,7 @@ do_undo() {
             run systemctl reload systemd-logind || true
         else
             local name
-            name="$(elogind_name)"
+            name="$(logind_daemon)"
             [[ -z "$name" ]] || run pkill -HUP -x "$name" || true
         fi
     fi
