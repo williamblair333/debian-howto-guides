@@ -62,7 +62,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 - The script handles sysVinit with a standalone `systemd-logind`. Before, it
   printed "No elogind" and left sleep allowed. It picks the logind by the
   running daemon first, because MX installs the systemd package even on
-  sysVinit.
+  sysVinit. The README's script description now says so too.
 
 ### Fixed
 - §14's Wi-Fi check passed when any one interface had power save off

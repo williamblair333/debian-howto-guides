@@ -9,8 +9,19 @@ Updated at the end of each working session.
 
 ## Current state
 
-**In flight:** branch `feat/desktop-to-server-script`, committed and opened as
-a Gitea PR on 2026-12-17 (William: "just do it").
+**Nothing in flight.** On 2026-12-17 PR #18 (`desktop-to-server.sh`) and #19
+(tmux logging fix) were merged into main, at `e38e561`. The GitHub mirror
+matched. No PRs are open.
+
+**Next session, most important:** run the script's sysVinit sleep step on a real
+MX machine booted with sysVinit. Use `--check`, then `--apply --only sleep`,
+then `busctl … CanSuspend`, which must print `"na"`. It's tested only against a
+fake root. Which logind it picks (a standalone `systemd-logind` or elogind) is
+the part most likely to be wrong in the field. Second: the 30-minute
+lid-closed SSH test from §15.
+
+**Lesson:** run `git fetch` before branching. This branch was cut from a stale
+local main and missed PR #16, which cost a hand-merge of §4.
 
 - `desktop-to-server.sh` 1.0.0: does `debian-desktop-to-server.md` §2–§13 on
   the machine being converted, on systemd or sysVinit + elogind.
