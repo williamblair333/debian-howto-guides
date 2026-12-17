@@ -13,6 +13,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 
 ---
 
+## 2026-12-17 — tmux guide: per-window logging actually logs
+
+### Fixed
+- `debian-tmux-motd-setup-guide.md`: the log starter piped pane `.0`. §2 sets
+  `pane-base-index 1`, so that pane never exists, and nothing was logged. The
+  hook now passes `#{pane_id}`, and the script pipes that pane. An
+  `after-new-session` hook also covers each session's first window, which
+  `after-new-window` never fired for. Both checked on tmux 3.5a by running the
+  guide's own hook and script. Reported by a QF worker session via spore #65.
+
 ## 2026-10-25 — kde-bell-mute.sh 2.0.0: a saved setting, not a watcher
 
 ### Changed
