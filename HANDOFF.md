@@ -17,7 +17,7 @@ a Gitea PR on 2026-12-17 (William: "just do it").
   `--check` / `--apply` (`-n`, `-y`) / `--undo`, plus `--new-host-keys` for
   machines cloned from one image (requested by the mtw2 session for
   tc-vmh-01/02, which shared a host key).
-- `tests/desktop-to-server.bats`: 45 hermetic tests; `just test`.
+- `tests/desktop-to-server.bats`: 48 hermetic tests; `just test`.
 - `debian-desktop-to-server.md`: sysVinit blocks throughout. This covers
   `requests/inbox/2026-12-05-desktop-to-server-sysvinit.md` (lvo-330 has since
   moved to systemd; sysVinit stays supported on purpose).
@@ -25,7 +25,7 @@ a Gitea PR on 2026-12-17 (William: "just do it").
   gaps: `clean-machine-run` and `lint-gate`.
 - `ssh-add-host.sh --harden`: restarts sshd on systemd and reloads it on sysVinit.
 
-**Verified:** shellcheck clean (both scripts). 45/45 bats tests pass.
+**Verified:** shellcheck clean (both scripts). 48/48 bats tests pass.
 Mutation checks: the suite fails without `shopt -s lastpipe` (4 tests), with
 the stderr-swallowing `exec` (5) and without the decline return in the ssh
 step (1). A real `--check` and `--apply -n` on dma64 (a workstation, sudo
@@ -78,6 +78,18 @@ defaults backup, and the Xfce lid tweak gated on a yes. One more claim didn't re
     stays the fix.
 - Open: the concurrency LOW from the pre-mortem. `--undo` takes no lock, but
   `--apply` does.
+- **Merge with main (William: "merge the prs").** This branch had been cut
+  from a stale local main, and main had meanwhile gained PR #16 (2026-12-05):
+  an MX 23 KDE laptop on sysVinit runs a standalone `systemd-logind`, not
+  elogind.
+  - The script said "No elogind" there and left sleep allowed. Fixed:
+    `logind_kind` goes by the running daemon first, and 3 new tests (48)
+    cover it, with mutation checks.
+  - The two §4 sysVinit sections were hand-merged into one.
+  - §15 now says the 12-05 lvo-330 elogind run probably never reached a
+    running elogind, since its reloads failed. elogind is unproven on any MX
+    here.
+  - Lesson: `git fetch` before branching.
 
 **Not verified:** the sysVinit path on real MX;
 the sysVinit watchdog-daemon and chrony steps; whether elogind re-reads its

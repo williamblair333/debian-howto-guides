@@ -32,7 +32,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
   autologin configured: that's a desktop meant to run unattended, like the mtw2
   game laptops. `--force` overrides. Sleep targets something else already
   masked are left alone, and `--undo` doesn't unmask them.
-- `tests/desktop-to-server.bats`: 45 hermetic tests (fake root, stubbed admin
+- `tests/desktop-to-server.bats`: 48 hermetic tests (fake root, stubbed admin
   commands, sealed `PATH`). `just test`, and `just server` for the script.
 
 ### Changed
@@ -42,6 +42,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
   order and the last wins, so `10-` could lose to a vendor file. §4 also ignores
   the suspend and hibernate keys. §6 adds SSH keepalive and new host keys for
   clones. §9 adds the TLP override and a per-driver Wi-Fi table.
+- §4's two sysVinit sections are now one, "MX on sysVinit". One was this
+  branch's elogind section; the other was the 2026-12-05 section below, which
+  was written in parallel. The merged section tells the two logind daemons apart
+  by what's running: standalone `systemd-logind` (seen on MX 23 KDE) or elogind.
+  It uses `90-server.conf` for both (the 12-05 text used `10-`) and points to §9
+  for TLP. §14's sysVinit checks cover both daemons. §15 corrects the lvo-330
+  claim: its elogind reloads failed, so elogind probably wasn't running.
+- The script handles sysVinit with a standalone `systemd-logind`. Before, it
+  printed "No elogind" and left sleep allowed. It picks the logind by the
+  running daemon first, because MX installs the systemd package even on
+  sysVinit.
 
 ### Fixed
 - §14's Wi-Fi check passed when any one interface had power save off
@@ -72,6 +83,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 - `--apply` and `--undo` also write their full output to
   `/var/lib/desktop-to-server/runs.log`, so a run can be read from another
   machine.
+
+## 2026-12-05 — desktop-to-server: a sysVinit path for sleep and lid
+
+### Added
+- `debian-desktop-to-server.md` §4 "MX on sysVinit": how to check whether the box
+  suspended, how to make the standalone `systemd-logind` (or `elogind`) refuse sleep and
+  ignore the lid, the KDE Plasma 5 and Xfce power-manager settings, the TLP Wi-Fi
+  override, and the pitfalls hit on the way. §14 gained sysVinit checks. Found on an
+  MX 23 KDE laptop (sysVinit) whose SSH kept dropping: §4's `systemctl mask` had
+  silently done nothing and the laptop suspended to RAM whenever it was left alone.
+
+---
 
 ## 2026-10-25 — kde-bell-mute.sh 2.0.0: a saved setting, not a watcher
 

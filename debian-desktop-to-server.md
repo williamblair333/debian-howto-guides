@@ -2,7 +2,7 @@
 
 > **Purpose**: take a machine built to be used in front of you, and make it run unattended: no sleep, no desktop, reachable by SSH, back up by itself after a power cut, patched, and diagnosable when it does die.
 > **Audience**: anyone repurposing an old PC, a laptop or a Pi as a home server.
-> **Scope**: Debian 13 (Trixie), MX 23/25 and Raspberry Pi OS (Bookworm / Trixie), on **systemd** or on MX's default **sysVinit + elogind**. NetworkManager for networking. Where the two inits differ, each step has a **sysVinit** block after the systemd one.
+> **Scope**: Debian 13 (Trixie), MX 23/25 and Raspberry Pi OS (Bookworm / Trixie), on **systemd** or on MX's default **sysVinit**. On sysVinit, sleep is handled either by elogind or by a `systemd-logind` running on its own. NetworkManager for networking. Where the two inits differ, each step has a **sysVinit** block after the systemd one. On sysVinit, §4's systemd steps silently do nothing: see [MX on sysVinit](#mx-on-sysvinit-stop-sleep-without-systemd).
 > **SSH from your workstation**: [debian-ssh-client-setup.md](debian-ssh-client-setup.md).
 > **Script**: [`desktop-to-server.sh`](desktop-to-server.sh) does §2–§13 for you, on either init, and checks §14.
 
@@ -127,20 +127,49 @@ sudo systemctl reload systemd-logind
 
 On Debian 13 (systemd 257), `reload` re-reads the file without ending sessions. If `reload` is refused on an older release, the setting applies at next boot. The `90-` prefix matters: drop-ins from `/usr/lib` and `/etc` are read together in name order and the last one wins, and packages use `10-`…`40-`.
 
-### sysVinit + elogind (MX default)
+**Screen**: after §5 there's only a text console, and it may never blank (`cat /sys/module/kernel/parameters/consoleblank` prints `0`). To turn the panel off after a minute, add `consoleblank=60` to the kernel command line (§5 shows where).
 
-On sysVinit, `systemctl mask` and `/etc/systemd/logind.conf.d` do nothing, and nothing says so. elogind is the logind there, and it reads its own folders (`/etc/elogind/*.conf.d`, on MX 23 / Debian 12 and later). Tell it to refuse every sleep, and to ignore the lid and idle:
+Check: `systemctl status sleep.target` must say `masked`. `systemctl suspend` must fail with `Unit suspend.target is masked`.
+
+> [!NOTE]
+> Undo: `sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target` and delete the logind drop-in.
+
+### MX on sysVinit: stop sleep without systemd
+
+On MX booted with sysVinit, `systemctl mask` does nothing, and nothing says so: there is no systemd to refuse the sleep target. The box still suspends. Found on an MX 23 KDE laptop that kept dropping SSH: syslog showed `PM: suspend entry (deep)` every time it was left alone, with a Wi-Fi `DEAUTH_LEAVING` three seconds before each one.
+
+**Did it sleep?** This is the first thing to check when SSH drops on a laptop:
 
 ```bash
-sudo mkdir -p /etc/elogind/sleep.conf.d /etc/elogind/logind.conf.d
-sudo tee /etc/elogind/sleep.conf.d/90-server.conf >/dev/null <<'EOF'
+sudo grep -h 'PM: suspend entry' /var/log/syslog /var/log/kern.log | tail -n 5
+```
+
+**Which logind asks for sleep?** The desktop's power manager asks logind to suspend over D-Bus, and nothing is logged before the suspend except the network going down. On sysVinit, MX runs one of two:
+
+```bash
+pgrep -a logind
+```
+
+| `pgrep -a logind` shows | Seen on | Its folders |
+|---|---|---|
+| `/lib/systemd/systemd-logind` | an MX 23 KDE laptop, 2026-12-05 (`CanSuspend` went from `yes` to `na`) | `/etc/systemd/sleep.conf.d/`, `/etc/systemd/logind.conf.d/` |
+| `elogind-daemon` or `elogind` | sysVinit systems with the `elogind` package. Not yet seen running on MX here | `/etc/elogind/sleep.conf.d/`, `/etc/elogind/logind.conf.d/` |
+
+MX installs the systemd package even when it boots sysVinit, so finding `/lib/systemd/systemd-logind` on disk proves nothing. Go by what's **running**.
+
+**1. Make logind refuse sleep and ignore the lid.** Set `D` to the folder root from the table, `systemd` or `elogind`. The keys are the same for both:
+
+```bash
+D=systemd        # or: D=elogind
+sudo mkdir -p /etc/$D/sleep.conf.d /etc/$D/logind.conf.d
+sudo tee /etc/$D/sleep.conf.d/90-server.conf >/dev/null <<'EOF'
 [Sleep]
 AllowSuspend=no
 AllowHibernation=no
 AllowHybridSleep=no
 AllowSuspendThenHibernate=no
 EOF
-sudo tee /etc/elogind/logind.conf.d/90-server.conf >/dev/null <<'EOF'
+sudo tee /etc/$D/logind.conf.d/90-server.conf >/dev/null <<'EOF'
 [Login]
 HandleLidSwitch=ignore
 HandleLidSwitchExternalPower=ignore
@@ -149,22 +178,45 @@ HandleSuspendKey=ignore
 HandleHibernateKey=ignore
 IdleAction=ignore
 EOF
-sudo pkill -HUP -x elogind-daemon || sudo pkill -HUP -x elogind   # re-read; NEVER restart elogind
+sudo pkill -HUP -x systemd-logind || sudo pkill -HUP -x elogind-daemon || sudo pkill -HUP -x elogind
+busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend
 ```
 
-- **Never restart elogind.** That ends every login session, including the one you're typing in. `SIGHUP` re-reads the config. If neither `pkill` finds it, the settings apply at next boot.
-- Check that it runs with `pgrep -x elogind-daemon || pgrep -x elogind`. Don't use `pgrep -x 'elogind(-daemon)?'`: procps refuses patterns over 15 characters and reports nothing.
-- **acpid** can suspend on the lid by itself, going around elogind. `grep -il lid /etc/acpi/events/*`: if a match calls `pm-suspend` or similar, comment out its `action=` line.
-- **Xfce**'s power manager can hold the lid for itself. Hand it back: `xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/logind-handle-lid-switch -n -t bool -s true` (as your user, not root).
+The last line must print `s "na"`. `s "yes"` means the re-read didn't take: reboot once and check again.
 
-Check: `grep -rh '^Allow' /etc/elogind/sleep.conf.d/` shows four `=no` lines.
+- **Never restart logind.** That ends every login session, including the one you're typing in. `SIGHUP` re-reads the config.
+- `90-`, not `10-`: drop-ins are read in name order and the last one wins, so a `90-` file beats any package's.
+- **acpid** can suspend on the lid by itself, going around logind. `grep -il lid /etc/acpi/events/*`: if a match calls `pm-suspend` or similar, comment out its `action=` line.
 
-**Screen**: after §5 there's only a text console, and it may never blank (`cat /sys/module/kernel/parameters/consoleblank` prints `0`). To turn the panel off after a minute, add `consoleblank=60` to the kernel command line (§5 shows where).
+**2. Turn off the desktop's own sleep.** Belt and braces, and it stops the "suspending in 60 s" prompts:
 
-Check: `systemctl status sleep.target` must say `masked`. `systemctl suspend` must fail with `Unit suspend.target is masked`.
+- **KDE Plasma 5** (MX 23): in `~/.config/powermanagementprofilesrc`, for each of `AC`, `Battery`, `LowBattery`, remove the `SuspendSession` group's keys and set `HandleButtonEvents` `lidAction=0`:
+
+  ```bash
+  for p in AC Battery LowBattery; do
+    kwriteconfig5 --file powermanagementprofilesrc --group $p --group SuspendSession --key idleTime --delete
+    kwriteconfig5 --file powermanagementprofilesrc --group $p --group SuspendSession --key suspendType --delete
+    kwriteconfig5 --file powermanagementprofilesrc --group $p --group HandleButtonEvents --key lidAction 0
+  done
+  qdbus org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement refreshStatus
+  ```
+
+  Run it as the desktop user inside the Plasma session (a Konsole), not over SSH.
+- **Xfce**: Settings → Power Manager, set "When laptop lid is closed" to *Switch off display* and system sleep to *Never*. Its power manager can also hold the lid for itself. Hand that back to logind, as your user and not root: `xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/logind-handle-lid-switch -n -t bool -s true`. Check the desktop first (`echo $XDG_CURRENT_DESKTOP`), because `xfconf-query` exists only on Xfce.
+
+**3. TLP** turns Wi-Fi power save back on when on battery. §9 has the override.
 
 > [!NOTE]
-> Undo: `sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target` and delete the logind drop-in. sysVinit: delete the two `90-server.conf` files and send elogind `SIGHUP` again.
+> Undo: delete the two `90-server.conf` files, then send logind `SIGHUP` again.
+
+`desktop-to-server.sh` does step 1 for whichever logind is running, and `--check` reads the same files back.
+
+**Pitfalls seen on the way:**
+
+- `pgrep`/`pkill -x` refuse patterns longer than 15 characters, so `pgrep -x 'elogind(-daemon)?'` matches nothing. Use one plain name per call.
+- Pasting a block that contains `!` inside double quotes triggers bash history expansion and garbles lines. Save multi-line fixes to a file and run `bash file`.
+- Some terminals join pasted lines. One command per paste, or a file.
+- `ath10k_pci … PCIe Bus Error: severity=Corrected` and `failed to load … firmware-6.bin` on a QCA9377 are normal and unrelated to the drops.
 
 ---
 
@@ -512,13 +564,14 @@ chk "pi not throttled (pi)"      '! command -v vcgencmd || vcgencmd get_throttle
 
 The Wi-Fi line FAILs if **any** interface still reports power save on. (The old line, `grep -qv on`, passed as long as one line lacked "on".)
 
-**sysVinit**: replace the systemd-only lines with these:
+**sysVinit**: replace the systemd-only lines with these. They cover elogind and a standalone `systemd-logind` alike:
 
 ```bash
-chk "sysVinit, elogind running"  'pgrep -x elogind-daemon || pgrep -x elogind'
-chk "suspend refused"            'grep -rqx "AllowSuspend=no" /etc/elogind/sleep.conf.d/'
-chk "hibernate refused"          'grep -rqx "AllowHibernation=no" /etc/elogind/sleep.conf.d/'
-chk "lid ignored (laptop)"       '! ls /proc/acpi/button/lid >/dev/null 2>&1 || grep -rqx "HandleLidSwitch=ignore" /etc/elogind/logind.conf.d/'
+chk "logind running"             'pgrep -x systemd-logind || pgrep -x elogind-daemon || pgrep -x elogind'
+chk "logind refuses suspend"     'busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend | grep -q "\"na\""'
+chk "suspend refused (config)"   'grep -rqsx "AllowSuspend=no" /etc/systemd/sleep.conf.d/ /etc/elogind/sleep.conf.d/'
+chk "lid ignored (laptop)"       '! ls /proc/acpi/button/lid >/dev/null 2>&1 || grep -rqsx "HandleLidSwitch=ignore" /etc/systemd/logind.conf.d/ /etc/elogind/logind.conf.d/'
+chk "no suspend since boot"      '! sudo grep -q "PM: suspend entry" /var/log/kern.log'
 chk "no display manager at boot" '! ls /etc/rc2.d/S*"$(basename "$(cat /etc/X11/default-display-manager 2>/dev/null)")" >/dev/null 2>&1'
 chk "ssh active"                 'sudo service ssh status'
 chk "time synchronized"          'chronyc tracking | grep -q "Leap status *: Normal"'
@@ -527,7 +580,7 @@ chk "logs kept (rsyslog)"        'pgrep -x rsyslogd'
 chk "watchdog daemon (if /dev/watchdog)" '! ls /dev/watchdog >/dev/null 2>&1 || pgrep -x watchdog'
 ```
 
-`./desktop-to-server.sh --check` runs the right set for the init it finds, and reads drop-ins the way (e)logind does: a later file from any folder overrides an earlier one.
+`./desktop-to-server.sh --check` runs the right set for the init and the logind it finds, and reads drop-ins the way logind does: a later file from any folder overrides an earlier one.
 
 Then the real test, from §10: pull the plug, plug it back in, and `ssh pi5` from your workstation without touching the server.
 
@@ -537,9 +590,13 @@ Then the real test, from §10: pull the plug, plug it back in, and `ssh pi5` fro
 
 **Checked on the machine this was written on** (Debian 13, systemd 257, OpenSSH 10.0): `systemd-logind` supports `reload` (`Type=notify-reload`). The §14 block runs and reports correctly line by line (on a workstation, so the server checks report `FAIL` as expected). The sleep-target names, logind keys, journald and watchdog options are the systemd 257 names. The fail2ban journal backend requirement follows from Debian 12+ shipping without rsyslog.
 
-**sysVinit path**: the elogind sleep/lid/idle drop-ins, `SIGHUP` reload, NetworkManager Wi-Fi setting, TLP override and SSH keepalive were run on lvo-330 (MX, sysVinit, ath10k, TLP) on 2026-12-05. Suspend and hibernate were refused, the lid was ignored, and Wi-Fi power save went off. That run wrote the keys into the main elogind files as well. The drop-ins-only form here relies on the elogind man pages for Debian 12+, which list `/etc/elogind/*.conf.d/` ([logind.conf(5)](https://manpages.debian.org/bookworm/elogind/logind.conf.5.en.html)). Not yet proven: a 30-minute lid-closed SSH test, and whether `SIGHUP` made elogind re-read the files at once or only at the next boot.
+**sysVinit path**, two runs on 2026-12-05:
+- **lvo-330** (MX, sysVinit, ath10k, TLP): a script that assumed elogind wrote elogind drop-ins and main files, plus the NetworkManager Wi-Fi setting, the TLP override and the SSH keepalive. Wi-Fi power save went off. But both elogind reload attempts failed, which fits elogind not running there at all.
+- **An MX 23 KDE laptop**: the logind that was running was the standalone `/lib/systemd/systemd-logind`. Writing the `/etc/systemd/*.conf.d` drop-ins and sending it `SIGHUP` turned `CanSuspend` from `yes` into `na`.
 
-**The script** (`desktop-to-server.sh` 1.0.0): shellcheck clean. 45 bats tests run every step against a fake root with stubbed admin commands, both inits, plus undo and the lockout guards (`just test`).
+The elogind form relies on the elogind man pages for Debian 12+, which list `/etc/elogind/*.conf.d/` ([logind.conf(5)](https://manpages.debian.org/bookworm/elogind/logind.conf.5.en.html)). It hasn't been seen working on a machine here. Not yet proven either way: a 30-minute lid-closed SSH test.
+
+**The script** (`desktop-to-server.sh` 1.0.0): shellcheck clean. 48 bats tests run every step against a fake root with stubbed admin commands, both inits, plus undo and the lockout guards (`just test`).
 
 First real `--apply`: tc-vmh-01 (Debian 13, systemd, Wi-Fi, SDDM autologin), 2026-12-17.
 - §2–§5 worked. Sleep was blocked; the four sleep targets another session had masked were left alone. §5 was skipped, as it should be, because of the autologin.
