@@ -421,7 +421,7 @@ elogind_name() {
 #   systemd     systemd is PID 1
 #   standalone  sysVinit, with systemd-logind running on its own. MX 23 KDE
 #               does this (/lib/systemd/systemd-logind, PR #16, 2026-12-05)
-#   elogind     sysVinit + elogind (lvo-330, 2026-12-05)
+#   elogind     sysVinit + elogind (from its man pages; not yet seen running on MX here)
 #   none        neither: acpid or the desktop decide
 # MX ships the systemd package even when booted with sysVinit, so the logind
 # binary alone proves nothing. The running daemon decides first.
