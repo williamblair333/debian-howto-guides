@@ -6,7 +6,7 @@
 ![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux-A80030?style=flat-square&logo=debian&logoColor=white)
 ![Base](https://img.shields.io/badge/base-Trixie%20%2F%20Debian%2013-blue?style=flat-square)
 ![Desktop](https://img.shields.io/badge/desktop-KDE%20Plasma%206%20%7C%20XFCE-1D99F3?style=flat-square&logo=kde&logoColor=white)
-![Docs](https://img.shields.io/badge/docs-30%20guides%20%C2%B7%20768%20sections-success?style=flat-square)
+![Docs](https://img.shields.io/badge/docs-30%20guides%20%C2%B7%20769%20sections-success?style=flat-square)
 ![Shell](https://img.shields.io/badge/shell-bash-4EAA25?style=flat-square&logo=gnubash&logoColor=white)
 ![License](https://img.shields.io/badge/license-CC%20BY--SA%204.0-EF9421?style=flat-square&logo=creativecommons&logoColor=white)
 
@@ -108,6 +108,8 @@ debian-howto-guides/
 │
 ├── mx25-first-10-minutes.md                   Post-install housekeeping
 ├── debian-desktop-to-server.md                Desktop / laptop / Pi → always-on server
+├── desktop-to-server.sh                       ^ the automated version of that (systemd or sysVinit)
+├── tests/                                     bats tests for the scripts (`just test`)
 ├── debian-ssh-client-setup.md                 SSH keys + ~/.ssh/config per host
 ├── ssh-add-host.sh                            ^ the automated version of that
 ├── debian-sshfs-mounts.md                     a server folder mounted locally, kept up
@@ -176,7 +178,7 @@ Green-field procedures. Run top to bottom on a fresh system.
 | Guide | Covers | Target | Size |
 | :--- | :--- | :--- | ---: |
 | [`mx25-first-10-minutes.md`](mx25-first-10-minutes.md) | Post-install housekeeping — kill the annoyances, set time and hostname, Timeshift snapshot, install essentials, firewall, trim, journal cap, zram, SSH key | MX 25 · Xfce · amd64 | 24 § |
-| [`debian-desktop-to-server.md`](debian-desktop-to-server.md) | Turn a desktop, laptop or Pi into an unattended server — no sleep, headless boot, fixed IP, SSH, auto-updates, firewall, power-loss recovery, watchdog, one-block verify | Debian 13 · MX 25 (systemd) · Pi OS | 19 § |
+| [`debian-desktop-to-server.md`](debian-desktop-to-server.md) | Turn a desktop, laptop or Pi into an unattended server — no sleep, headless boot, fixed IP, SSH, auto-updates, firewall, power-loss recovery, watchdog, one-block verify | Debian 13 · MX 25 (systemd or sysVinit) · Pi OS | 20 § |
 | [`debian-ssh-client-setup.md`](debian-ssh-client-setup.md) | ed25519 key, one `~/.ssh/config.d/` file per host, `ssh-copy-id`, then password login off — with a script that does all of it | Debian 13 · OpenSSH 10 | 12 § |
 | [`debian-sshfs-mounts.md`](debian-sshfs-mounts.md) | Mount a server folder locally with sshfs — keepalive/reconnect options, an SFTP-only key, and a systemd user service that remounts at login or boot — with a script | Debian 13 · sshfs 3.7 · systemd | 13 § |
 | [`debian-docker-setup-guide.md`](debian-docker-setup-guide.md) | Docker installation on a systemd MX 25 | MX 25 (Trixie) | 10 § |
@@ -266,7 +268,28 @@ Preserves operational knowledge that required investigation, debugging, or rever
 
 ## Scripts
 
-Six standalone Bash utilities. All are short enough to read before you run them — **please do.**
+Seven standalone Bash utilities. All are short enough to read before you run them — **please do.**
+
+<details>
+<summary><b><code>desktop-to-server.sh</code></b> — turn this desktop, laptop or Pi into an always-on server</summary>
+
+Runs on the machine being converted, at its console or over SSH. Does [`debian-desktop-to-server.md`](debian-desktop-to-server.md) §2–§13 on systemd or on MX's sysVinit + elogind: never sleep, lid ignored, headless boot, SSH with keepalive, security updates, firewall, Wi-Fi power save off, battery cap, logs, watchdog.
+
+```bash
+./desktop-to-server.sh                        # --check: OK / FAIL / n/a per item, exit 1 on any FAIL
+./desktop-to-server.sh --apply -n             # preview every change
+./desktop-to-server.sh --apply --hostname pi5 --timezone America/New_York
+./desktop-to-server.sh --apply --only ssh --harden-ssh   # once key login works
+./desktop-to-server.sh --apply --only ssh --new-host-keys   # a clone of a disk image
+./desktop-to-server.sh --undo                 # put back everything --apply changed
+```
+
+- Each step shows its change and asks; a second run changes nothing. Every file it touches is recorded, so `--undo` restores the originals.
+- Won't cut off your SSH session: refuses a firewall that doesn't cover your address, a new static address over SSH, and `--harden-ssh` without an authorized key. Each sshd change passes `sshd -t` or is taken back out.
+- Never reboots. It tells you which changes need one.
+- Tested: `just test` (bats, against a fake root with stubbed admin commands).
+
+</details>
 
 <details>
 <summary><b><code>ssh-add-host.sh</code></b> — add a host to <code>~/.ssh/config</code> and log in with a key</summary>

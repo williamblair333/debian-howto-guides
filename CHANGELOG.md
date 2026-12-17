@@ -23,6 +23,77 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
   `after-new-window` never fired for. Both checked on tmux 3.5a by running the
   guide's own hook and script. Reported by a QF worker session via spore #65.
 
+## 2026-12-17 — desktop-to-server.sh 1.0.0, and a sysVinit path for the server guide
+
+### Added
+- `desktop-to-server.sh` 1.0.0 does `debian-desktop-to-server.md` §2–§13 on the
+  machine being converted, on systemd or on MX's sysVinit + elogind. `--check`
+  (the default) prints OK / FAIL / n/a per item and exits 1 on any FAIL.
+  `--apply` shows each change and asks first (`-n` previews, `-y` skips the
+  questions). `--undo` replays `/var/lib/desktop-to-server/manifest` and restores
+  every file and setting it touched; installed packages stay.
+- Lockout guards: the firewall step refuses when your SSH session's address is
+  outside `--lan` or is IPv6; `--static` is refused over SSH; `--harden-ssh` is
+  refused without an authorized key; every sshd drop-in passes `sshd -t` or is
+  removed again.
+- `--new-host-keys` replaces the SSH host keys on a machine cloned from a disk
+  image (clones share one key). The old keys are kept for `--undo`.
+- The headless step is skipped when a display manager (SDDM, LightDM, GDM) has
+  autologin configured: that's a desktop meant to run unattended, like the mtw2
+  game laptops. `--force` overrides. Sleep targets something else already
+  masked are left alone, and `--undo` doesn't unmask them.
+- `tests/desktop-to-server.bats`: 49 hermetic tests (fake root, stubbed admin
+  commands, sealed `PATH`). `just test`, and `just server` for the script.
+
+### Changed
+- `debian-desktop-to-server.md`: a **sysVinit** block wherever the inits differ
+  (§1, §2, §4, §5, §6, §7, §11, §13, §14), from the 2026-12-05 lvo-330 run. The
+  logind drop-in is now `90-server.conf` (was `10-`): drop-ins are read in name
+  order and the last wins, so `10-` could lose to a vendor file. §4 also ignores
+  the suspend and hibernate keys. §6 adds SSH keepalive and new host keys for
+  clones. §9 adds the TLP override and a per-driver Wi-Fi table.
+- §4's two sysVinit sections are now one, "MX on sysVinit". One was this
+  branch's elogind section; the other was the 2026-12-05 section below, which
+  was written in parallel. The merged section tells the two logind daemons apart
+  by what's running: standalone `systemd-logind` (seen on MX 23 KDE) or elogind.
+  It uses `90-server.conf` for both (the 12-05 text used `10-`) and points to §9
+  for TLP. §14's sysVinit checks cover both daemons. §15 corrects the lvo-330
+  claim: its elogind reloads failed, so elogind probably wasn't running.
+- The script handles sysVinit with a standalone `systemd-logind`. Before, it
+  printed "No elogind" and left sleep allowed. It picks the logind by the
+  running daemon first, because MX installs the systemd package even on
+  sysVinit.
+
+### Fixed
+- §14's Wi-Fi check passed when any one interface had power save off
+  (`grep -qv on`); it now fails if any interface still has it on.
+- `ssh-add-host.sh --harden` reloads sshd on sysVinit servers too
+  (`service ssh reload` when `systemctl` isn't there).
+- With `ssh.socket` active (Debian 13), `systemctl reload ssh` kills sshd:
+  after SIGHUP it can't bind port 22 and exits with `fatal: Cannot bind any
+  address`. This is Debian bug #1128329. Found on the first real `--apply`, on
+  tc-vmh-01. It happened again during `--harden-ssh`. The socket was disabled
+  by then, but sshd had been started while the socket was still active. So on systemd, the script and
+  `ssh-add-host.sh --harden` now always restart sshd and never reload it.
+  Debian's `KillMode=process` keeps open sessions. The script checks that sshd
+  is up afterwards; if it isn't, it stops with recovery steps. The §6 warning
+  says the same.
+- On MX, unattended upgrades stayed off: MX's `51unattended-upgrades-config`
+  sets `Unattended-Upgrade "0"` and sorts after `20auto-upgrades`. The setting
+  now lives in `99desktop-to-server-periodic`, and the step checks
+  `apt-config` afterwards (tc-vmh-01).
+- `--check` reported unattended upgrades as FAIL when they were on. The cause:
+  `apt-config dump | grep -q` under `pipefail`. `grep -q` exits at the first
+  match, `apt-config` gets SIGPIPE, and the pipeline fails. Every check now
+  captures the output first, or uses `grep … >/dev/null` (tc-vmh-01).
+- The firewall step leaves alone an active ufw that already allows SSH from
+  anywhere, and allows SSH on `tailscale0` when Tailscale is present.
+- `--check` reports a desktop kept on purpose (display-manager autologin) as
+  n/a, and a watchdog waiting on its reboot as PEND, not FAIL.
+- `--apply` and `--undo` also write their full output to
+  `/var/lib/desktop-to-server/runs.log`, so a run can be read from another
+  machine.
+
 ## 2026-12-05 — desktop-to-server: a sysVinit path for sleep and lid
 
 ### Added
