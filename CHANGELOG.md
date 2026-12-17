@@ -42,7 +42,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
   autologin configured: that's a desktop meant to run unattended, like the mtw2
   game laptops. `--force` overrides. Sleep targets something else already
   masked are left alone, and `--undo` doesn't unmask them.
-- `tests/desktop-to-server.bats`: 48 hermetic tests (fake root, stubbed admin
+- `tests/desktop-to-server.bats`: 49 hermetic tests (fake root, stubbed admin
   commands, sealed `PATH`). `just test`, and `just server` for the script.
 
 ### Changed

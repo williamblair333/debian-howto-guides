@@ -596,7 +596,7 @@ Then the real test, from §10: pull the plug, plug it back in, and `ssh pi5` fro
 
 The elogind form relies on the elogind man pages for Debian 12+, which list `/etc/elogind/*.conf.d/` ([logind.conf(5)](https://manpages.debian.org/bookworm/elogind/logind.conf.5.en.html)). It hasn't been seen working on a machine here. Not yet proven either way: a 30-minute lid-closed SSH test.
 
-**The script** (`desktop-to-server.sh` 1.0.0): shellcheck clean. 48 bats tests run every step against a fake root with stubbed admin commands, both inits, plus undo and the lockout guards (`just test`).
+**The script** (`desktop-to-server.sh` 1.0.0): shellcheck clean. 49 bats tests run every step against a fake root with stubbed admin commands, both inits, plus undo and the lockout guards (`just test`).
 
 First real `--apply`: tc-vmh-01 (Debian 13, systemd, Wi-Fi, SDDM autologin), 2026-12-17.
 - §2–§5 worked. Sleep was blocked; the four sleep targets another session had masked were left alone. §5 was skipped, as it should be, because of the autologin.

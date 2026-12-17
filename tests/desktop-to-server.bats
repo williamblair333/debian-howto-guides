@@ -224,6 +224,17 @@ called() { grep -qF -- "$1" "$CALLS"; }
     called "pkill -HUP -x elogind-daemon"
 }
 
+@test "--check with no logind: leftover elogind files don't count, lid FAILs, idle n/a (agy review)" {
+    export D2S_INIT=sysvinit
+    mkdir -p "$R/proc/acpi/button/lid" "$R/etc/elogind/logind.conf.d"
+    printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n' \
+        >"$R/etc/elogind/logind.conf.d/90-server.conf"
+    printf '[Login]\nIdleAction=suspend\n' >"$R/etc/elogind/logind.conf"
+    run "$SCRIPT" --check
+    [[ "$output" == *"FAIL  lid ignored"* ]]
+    [[ "$output" == *"n/a   idle action off"* ]]
+}
+
 @test "sleep (sysVinit, systemd-logind installed but not running): systemd drop-ins, applies at boot" {
     export D2S_INIT=sysvinit
     mkdir -p "$R/lib/systemd"
@@ -233,6 +244,8 @@ called() { grep -qF -- "$1" "$CALLS"; }
     grep -qx 'AllowSuspend=no' "$R/etc/systemd/sleep.conf.d/90-server.conf"
     ! called "pkill"
     [[ "$output" == *"next boot"* ]]
+    [[ "$output" == *"installed but not running"* ]]
+    [[ "$output" != *"running on its own"* ]]
 }
 
 # --------------------------------------------------------------- headless ----

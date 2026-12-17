@@ -507,10 +507,12 @@ ini_value() {
     printf '%s' "$v"
 }
 
+# Empty when there's no logind: then no file says anything about the lid or
+# idle, and leftovers of a removed elogind must not count.
 logind_main() {
     case "$(logind_kind)" in
         systemd|standalone) echo /etc/systemd/logind.conf ;;
-        *)                  echo /etc/elogind/logind.conf ;;
+        elogind)            echo /etc/elogind/logind.conf ;;
     esac
 }
 
@@ -534,13 +536,16 @@ check_lid() {
     is_laptop || return 2
     local m k
     m="$(logind_main)"
+    [[ -n "$m" ]] || return 1    # no logind: nothing ignores the lid for us
     for k in HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked; do
         [[ "$(ini_value "$m" "$k")" == ignore ]] || return 1
     done
 }
 check_idle() {
-    local v
-    v="$(ini_value "$(logind_main)" IdleAction)"
+    local v m
+    m="$(logind_main)"
+    [[ -n "$m" ]] || return 2    # no logind: no idle action to turn off
+    v="$(ini_value "$m" IdleAction)"
     [[ -z "$v" || "$v" == ignore ]]
 }
 dm_enabled() {   # sysVinit: is there a start link in a multi-user runlevel?
@@ -828,7 +833,11 @@ step_sleep() {
                 info "Plan: mask ${SLEEP_TARGETS[*]},"
                 info "      and write $LOGIND_SYSTEMD (lid, sleep keys and idle ignored)." ;;
             standalone)
-                info "sysVinit with systemd-logind running on its own (as on MX 23)."
+                if pgrep -x systemd-logind >/dev/null; then
+                    info "sysVinit with systemd-logind running on its own (as on MX 23)."
+                else
+                    info "sysVinit with systemd-logind installed but not running: these apply once it starts."
+                fi
                 info "Plan: write $SLEEP_SYSTEMD (refuse every sleep)"
                 info "      and $LOGIND_SYSTEMD (lid, sleep keys and idle ignored)." ;;
             elogind)
