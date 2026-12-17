@@ -63,8 +63,12 @@ bind - split-window -v -c "#{pane_current_path}"
 bind r source-file ~/.tmux.conf \; display "config reloaded"
 
 # ── logging: start pipe-pane on every new window ──────────────
+# after-new-session covers a session's first window; after-new-window doesn't.
+# #{pane_id} (%N) names the pane whatever pane-base-index is set to.
 set-hook -g after-new-window \
-  'run-shell "~/.tmux-log-window.sh #{session_name} #{window_index} #{window_name}"'
+  'run-shell "~/.tmux-log-window.sh #{pane_id} #{session_name} #{window_index} #{window_name}"'
+set-hook -g after-new-session \
+  'run-shell "~/.tmux-log-window.sh #{pane_id} #{session_name} #{window_index} #{window_name}"'
 EOF
 ```
 
@@ -75,9 +79,10 @@ EOF
 ```bash
 cat > ~/.tmux-log-window.sh << 'EOF'
 #!/bin/bash
-SESSION="$1"
-WIDX="$2"
-WNAME="$3"
+PANE="$1"       # pane id such as %3, from the hook
+SESSION="$2"
+WIDX="$3"
+WNAME="$4"
 
 LOGDIR="$HOME/logs/tmux/active"
 mkdir -p "$LOGDIR"
@@ -85,7 +90,8 @@ mkdir -p "$LOGDIR"
 TS=$(date +%Y%m%d_%H%M%S)
 LOGFILE="${LOGDIR}/${SESSION}__w${WIDX}_${WNAME}__${TS}.log"
 
-tmux pipe-pane -t "${SESSION}:${WIDX}.0" -o "cat >> '${LOGFILE}'"
+# Target the pane by id: "${SESSION}:${WIDX}.0" doesn't exist with pane-base-index 1.
+tmux pipe-pane -t "${PANE}" -o "cat >> '${LOGFILE}'"
 EOF
 chmod +x ~/.tmux-log-window.sh
 ```
@@ -219,9 +225,11 @@ appearing at the bottom of the login screen. Edit it directly to change the bann
 
 ### Auto-logging
 
-`~/.tmux.conf` fires `~/.tmux-log-window.sh` via `after-new-window` hook every time
-a window is created. The script calls `tmux pipe-pane` to capture all output from
-that pane to a timestamped log file.
+`~/.tmux.conf` runs `~/.tmux-log-window.sh` every time a window is created. The
+`after-new-session` hook does this for a session's first window, and the
+`after-new-window` hook does it for every window after that. The script calls
+`tmux pipe-pane` on the window's pane, which it finds by id (`%N`), to copy
+everything shown in that pane to a timestamped log file.
 
 ### Session archiving
 
@@ -258,7 +266,9 @@ run-parts /etc/update-motd.d/         # test output without logging out
 ```bash
 ls -la ~/.tmux-log-window.sh          # must be executable (-rwxr-xr-x)
 ls ~/logs/tmux/active/                # directory must exist
+tmux list-panes -a -F '#{session_name}:#{window_index} pipe=#{pane_pipe}'   # pipe=1 = logging
 ```
+An older copy of this guide targeted pane `.0`. With `pane-base-index 1` that pane doesn't exist, so nothing was logged. Re-run §2 and §3 to install the fixed hook and script.
 Then reload config inside tmux: `Ctrl+A, R`
 
 **`tm` command not found**
