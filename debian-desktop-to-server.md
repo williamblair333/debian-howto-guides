@@ -2,7 +2,7 @@
 
 > **Purpose**: take a machine built to be used in front of you, and make it run unattended: no sleep, no desktop, reachable by SSH, back up by itself after a power cut, patched, and diagnosable when it does die.
 > **Audience**: anyone repurposing an old PC, a laptop or a Pi as a home server.
-> **Scope**: Debian 13 (Trixie), MX 25 booted with **systemd**, and Raspberry Pi OS (Bookworm / Trixie). NetworkManager for networking. MX boots sysVinit by default; most of this guide needs systemd (pick it in the GRUB menu, or set it as default in MX Boot Options).
+> **Scope**: Debian 13 (Trixie), MX 25 booted with **systemd**, and Raspberry Pi OS (Bookworm / Trixie). NetworkManager for networking. MX boots sysVinit by default; most of this guide needs systemd (pick it in the GRUB menu, or set it as default in MX Boot Options). Staying on sysVinit? §4 has a [sysVinit path](#mx-on-sysvinit-stop-sleep-without-systemd) for the sleep and lid steps, which otherwise silently do nothing.
 > **SSH from your workstation**: [debian-ssh-client-setup.md](debian-ssh-client-setup.md).
 
 Run §1–§13 on the box being converted, in order. §14 checks all of it in one block. Hardware-specific steps are marked **Laptop** or **Pi**.
@@ -102,6 +102,77 @@ Check: `systemctl status sleep.target` must say `masked`. `systemctl suspend` mu
 
 > [!NOTE]
 > Undo: `sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target` and delete the logind drop-in.
+
+### MX on sysVinit: stop sleep without systemd
+
+On MX booted with sysVinit, `systemctl mask` does nothing: there is no systemd to refuse the sleep target. The box still suspends. Found on an MX 23 KDE laptop that kept dropping SSH: syslog showed `PM: suspend entry (deep)` every time it was left alone, with a Wi-Fi `DEAUTH_LEAVING` three seconds before each one.
+
+**Did it sleep?** This is the first thing to check when SSH drops on a laptop:
+
+```bash
+sudo grep -h 'PM: suspend entry' /var/log/syslog /var/log/kern.log | tail -n 5
+```
+
+**Who asks for sleep.** MX runs **`systemd-logind`** standalone even under sysVinit (`pgrep -a systemd-logind` → `/lib/systemd/systemd-logind`), and the desktop's power manager asks it to suspend over D-Bus. Nothing is logged before the suspend except the network going down. Some setups run `elogind` instead. Check which with `pgrep -a logind`.
+
+**1. Make logind refuse sleep and ignore the lid.** Same files as above, plus a sleep drop-in that logind reads:
+
+```bash
+sudo mkdir -p /etc/systemd/sleep.conf.d /etc/systemd/logind.conf.d
+sudo tee /etc/systemd/sleep.conf.d/10-server.conf >/dev/null <<'EOF'
+[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+AllowHybridSleep=no
+AllowSuspendThenHibernate=no
+EOF
+sudo tee /etc/systemd/logind.conf.d/10-server.conf >/dev/null <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+IdleAction=ignore
+EOF
+sudo pkill -HUP -x systemd-logind     # re-reads config; never restart logind, that ends your session
+busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend
+```
+
+The last line must print `s "na"`. `s "yes"` means the reload didn't take: reboot once and check again.
+
+For **elogind**, the same keys go in `/etc/elogind/sleep.conf.d/` and `/etc/elogind/logind.conf.d/`. Reload with `sudo loginctl reload` or SIGHUP to the daemon (`pgrep -a elogind` shows its name).
+
+**2. Turn off the desktop's own sleep.** Belt and braces, and it stops the "suspending in 60 s" prompts:
+
+- **KDE Plasma 5** (MX 23): in `~/.config/powermanagementprofilesrc`, for each of `AC`, `Battery`, `LowBattery`, remove the `SuspendSession` group's keys and set `HandleButtonEvents` `lidAction=0`:
+
+  ```bash
+  for p in AC Battery LowBattery; do
+    kwriteconfig5 --file powermanagementprofilesrc --group $p --group SuspendSession --key idleTime --delete
+    kwriteconfig5 --file powermanagementprofilesrc --group $p --group SuspendSession --key suspendType --delete
+    kwriteconfig5 --file powermanagementprofilesrc --group $p --group HandleButtonEvents --key lidAction 0
+  done
+  qdbus org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement refreshStatus
+  ```
+
+  Run it as the desktop user inside the Plasma session (a Konsole), not over SSH.
+- **Xfce**: Settings → Power Manager, set "When laptop lid is closed" to *Switch off display* and system sleep to *Never*. Check the desktop first (`echo $XDG_CURRENT_DESKTOP`): `xfconf-query` exists only on Xfce.
+
+**3. TLP turns Wi-Fi power save back on when on battery.** If `command -v tlp` finds it:
+
+```bash
+sudo mkdir -p /etc/tlp.d
+printf 'WIFI_PWR_ON_AC=off\nWIFI_PWR_ON_BAT=off\nUSB_AUTOSUSPEND=0\n' | sudo tee /etc/tlp.d/99-server.conf
+sudo tlp start
+```
+
+**Pitfalls seen on the way:**
+
+- `pgrep`/`pkill -x` refuse patterns longer than 15 characters, so `pgrep -x 'elogind(-daemon)?'` matches nothing. Use one plain name per call.
+- Pasting a block that contains `!` inside double quotes triggers bash history expansion and garbles lines. Save multi-line fixes to a file and run `bash file`.
+- Some terminals join pasted lines. One command per paste, or a file.
+- `ath10k_pci … PCIe Bus Error: severity=Corrected` and `failed to load … firmware-6.bin` on a QCA9377 are normal and unrelated to the drops.
 
 ---
 
@@ -355,6 +426,14 @@ chk "no reboot pending"          '[ ! -e /var/run/reboot-required ]'
 chk "wifi power save off (if wifi)" '! iw dev 2>/dev/null | grep -q Interface || iw dev | awk "/Interface/{print \$2}" | xargs -I{} iw dev {} get power_save | grep -qv on'
 chk "lid ignored (laptop)"       '! ls /proc/acpi/button/lid >/dev/null 2>&1 || grep -rqs "^HandleLidSwitch=ignore" /etc/systemd/logind.conf.d/'
 chk "pi not throttled (pi)"      '! command -v vcgencmd || vcgencmd get_throttled | grep -qx "throttled=0x0"'
+```
+
+**On sysVinit**, the systemd lines above report `FAIL` by design. Check instead:
+
+```bash
+chk "logind refuses suspend"     'busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend | grep -q "\"na\""'
+chk "lid ignored (laptop)"       'grep -rqs "^HandleLidSwitch=ignore" /etc/systemd/logind.conf.d/ /etc/elogind/logind.conf.d/'
+chk "no suspend since boot"      '! sudo grep -q "PM: suspend entry" /var/log/kern.log'
 ```
 
 Then the real test, from §10: pull the plug, plug it back in, and `ssh pi5` from your workstation without touching the server.
