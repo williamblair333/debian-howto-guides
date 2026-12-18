@@ -3,13 +3,60 @@
 State of this repository for whoever picks it up next — human or agent.
 Updated at the end of each working session.
 
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 ---
 
 ## Current state
 
-**Nothing in flight.** On 2026-12-17 PR #18 (`desktop-to-server.sh`) and #19
+**Nothing in flight.** On 2026-12-18 PR #21 and #22 (`desktop-to-server.sh` 1.1.0, then
+1.1.1) were merged into main, at `dfdaea8`. The GitHub mirror matched. No PRs are open.
+
+**Done, and verified on tc-vmh-01:** the request
+`requests/inbox/2026-12-18-tc-vmh-01-wifi-drop.md` (from the Refinery session). It
+explained why that box lost Wi-Fi for an hour.
+- **§7 updates:** MX's own lists let unattended-upgrades install everything (497
+  packages). `--apply` now writes `99desktop-to-server-origins`, which uses `#clear`
+  on the lists and then allows Debian-Security only. A new `--check` line,
+  "updates security-only", FAILs on any other source.
+- **§9 Wi-Fi:** the connection was tied to bill's KDE login, with its password in
+  KWallet. Now it is for all users, the password is kept by NetworkManager,
+  autoconnect retries forever, and the radio is on. It changes only the saved
+  profile (`nmcli con mod`), so the live link stays up. A new `--check` line,
+  "wifi up with nobody logged in", also FAILs when systemd-networkd manages the
+  Wi-Fi interface. `--undo` restores everything.
+- **Field run:** `sudo systemctl restart wpa_supplicant` dropped the link at
+  10:14:46. NetworkManager reconnected on its own at 10:14:52. `--check` there
+  shows only "no reboot pending" still FAILing: dbus is waiting for William to
+  reboot.
+- **1.1.1 came out of that run.** `nmcli -s` returns nothing outside the KDE
+  desktop session, even as the owner and over SSH. NetworkManager asks the KDE
+  agent only for its own session. 1.1.0 therefore failed safe and changed
+  nothing. 1.1.1 reads the password from KWallet (`kwallet-query`, over the
+  owner's session bus) first.
+- **Tests:** 62/62 bats pass and shellcheck is clean. The 13 new tests fail on the
+  old code. A Claude review found 5 bugs, all fixed:
+  - `nmcli -g` escaped the password, so it would have been stored wrong.
+  - Fields read together shifted for open networks.
+  - The password showed in sudo's log.
+  - The connection name came back escaped.
+  - A `|` in a name broke the undo line.
+- **No agy review:** agy was paced every time, and William said to skip it. Codex
+  has been out since William's subscription expired, so don't call `ask_codex`.
+
+**Left on tc-vmh-01:** `~/desktop-to-server.sh.1.0.0-old` and
+`/root/XFSETUP-5BAA.nmconnection.pre-d2s` (the profile before the change). Both
+are safe to delete.
+
+**Next session, most important:** the same as on 12-17 and still not done: run the
+sysVinit sleep step on a real MX machine booted with sysVinit (see below). Also
+worth doing: an agy review of `wifi_*` and `nm_mod` once it's free.
+
+---
+
+## Previous session (2026-12-17)
+
+On 2026-12-17 PR #18 (`desktop-to-server.sh`) and #19
 (tmux logging fix) were merged into main, at `e38e561`. The GitHub mirror
 matched. No PRs are open.
 
