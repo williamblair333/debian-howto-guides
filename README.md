@@ -273,7 +273,7 @@ Seven standalone Bash utilities. All are short enough to read before you run the
 <details>
 <summary><b><code>desktop-to-server.sh</code></b> — turn this desktop, laptop or Pi into an always-on server</summary>
 
-Runs on the machine being converted, at its console or over SSH. Does [`debian-desktop-to-server.md`](debian-desktop-to-server.md) §2–§13 on systemd or on MX's sysVinit, where it handles a standalone `systemd-logind` or elogind, whichever is running: never sleep, lid ignored, headless boot, SSH with keepalive, security updates, firewall, Wi-Fi power save off, battery cap, logs, watchdog.
+Runs on the machine being converted, at its console or over SSH. Does [`debian-desktop-to-server.md`](debian-desktop-to-server.md) §2–§13 on systemd or on MX's sysVinit, where it handles a standalone `systemd-logind` or elogind, whichever is running: never sleep, lid ignored, headless boot, SSH with keepalive, security-only updates (also on MX, whose own lists allow everything), firewall, Wi-Fi power save off, Wi-Fi that comes up with nobody logged in, battery cap, logs, watchdog.
 
 ```bash
 ./desktop-to-server.sh                        # --check: OK / FAIL / n/a per item, exit 1 on any FAIL
