@@ -13,6 +13,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 
 ---
 
+## 2026-12-18 — desktop-to-server.sh 1.1.1: Wi-Fi password from KWallet
+
+### Fixed
+- On tc-vmh-01, 1.1.0 couldn't get the Wi-Fi password even with bill logged
+  in to KDE. `nmcli -s` returns nothing outside the desktop session, because
+  NetworkManager asks the KDE agent only on that session's behalf. Seen
+  from SSH and from a root unit. It failed safe and changed nothing. The
+  script now reads the password from KWallet (`kwallet-query`, over the
+  owner's session bus) before falling back to the terminal.
+
 ## 2026-12-18 — desktop-to-server.sh 1.1.0: security-only updates, Wi-Fi up with nobody logged in
 
 ### Fixed

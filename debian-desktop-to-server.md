@@ -420,7 +420,7 @@ Wired is better: lower latency, no power-save stalls, and bridged VMs work. If W
   sudo nmcli radio wifi on
   ```
 
-  `con mod` changes the saved profile, not the live link, so it's safe over SSH. The password then lives in `/etc/NetworkManager/system-connections/` (root only, mode 600). The script gets it from your desktop session while you're logged in, or asks for it at the terminal. If it can't get the password, it changes nothing. If `systemd-networkd` also runs, `networkctl list` must show the Wi-Fi interface as `unmanaged`. Otherwise two managers fight over it.
+  `con mod` changes the saved profile, not the live link, so it's safe over SSH. The password then lives in `/etc/NetworkManager/system-connections/` (root only, mode 600). The script reads it from KWallet over your desktop session's bus while you're logged in to KDE, or asks for it at the terminal. `nmcli -s` alone won't work from SSH, even as you: NetworkManager asks the desktop's agent only on behalf of the desktop session. If it can't get the password, it changes nothing. If `systemd-networkd` also runs, `networkctl list` must show the Wi-Fi interface as `unmanaged`. Otherwise two managers fight over it.
 
 - **Pi**: the onboard Broadcom chip (`brcmfmac`) has power save **on** by default, and Pi servers on Wi-Fi are where it bites most. The NetworkManager drop-in above covers Raspberry Pi OS Bookworm and later. The uplink guide's Intel `iwlmvm` step does not apply to a Pi.
 - What else breaks on Wi-Fi (bridged VMs, macvlan containers, Wake-on-LAN): [debian-wifi-uplink-guide.md](debian-wifi-uplink-guide.md).

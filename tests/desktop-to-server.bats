@@ -22,7 +22,8 @@ setup() {
     : >"$CALLS"
     local t
     for t in bash sh cat sed awk grep mktemp cmp install mkdir cp rm mv tee date basename dirname \
-             readlink sort tac head tail cut paste printf ln chmod env touch ls tr wc flock sleep find diff uniq; do
+             readlink sort tac head tail cut paste printf ln chmod env touch ls tr wc flock sleep find diff uniq \
+             timeout python3; do
         ln -s "$(command -v "$t")" "$CORE/$t"
     done
     export R CALLS D2S_ROOT="$R" D2S_SUDO="" D2S_INIT=systemd PATH="$STUBS:$CORE"
@@ -621,6 +622,21 @@ esac'
     run "$SCRIPT" --apply -y --only wifi
     [[ "$output" == *"has a '|' in its name"* ]]
     ! called "nmcli con mod"
+}
+
+@test "wifi: password read from KWallet when the agent won't answer outside the desktop session (tc-vmh-01)" {
+    nm_stub
+    echo "XFSETUP-5BAA" >"$R/.nm/active"
+    echo "0b6c3f9e-1111-2222-3333-444455556666" >"$R/.nm/connection.uuid"
+    mkdir -p "$R/run/user/1000"; touch "$R/run/user/1000/bus"
+    # kwallet-query -r ENTRY -f FOLDER WALLET: the stored map, only for the right entry and bus
+    stub kwallet-query '[[ "$2" == "{0b6c3f9e-1111-2222-3333-444455556666};802-11-wireless-security" && "$DBUS_SESSION_BUS_ADDRESS" == unix:path=/run/user/1000/bus && "$QT_QPA_PLATFORM" == offscreen ]] && printf "{\"psk\": \"wallet \\\\\"pass\\\\\" 1\"}"'
+    run "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    called "runuser -u bill -- env QT_QPA_PLATFORM=offscreen DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus timeout 20 kwallet-query"
+    [ "$(nm_get 802-11-wireless-security.psk)" = 'wallet "pass" 1' ]
+    [ "$(nm_get 802-11-wireless-security.psk-flags)" = 0 ]
+    [[ "$output" != *"wallet \"pass\""* ]]
 }
 
 @test "wifi: no password to be had (no session, no terminal): nothing changed, says why" {
