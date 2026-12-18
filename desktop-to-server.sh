@@ -21,7 +21,7 @@ set -euo pipefail
 # job control, which lastpipe needs.)
 shopt -s lastpipe
 
-VERSION="1.1.0"
+VERSION="1.1.1"
 PROG="$(basename "$0")"
 # Test hooks. D2S_ROOT prefixes every file path, D2S_INIT forces the init
 # system, D2S_SUDO replaces "sudo" (empty = run as is). Unset in real use.
@@ -1467,6 +1467,7 @@ wifi_psk() {
     if [[ -n "$owner" && "$owner" != root ]]; then
         # -e no: plain -g prints 'pa:ss\word' as 'pa\:ss\\word', and that would be stored
         psk="$(as_root runuser -u "$owner" -- nmcli -w 20 -e no -s -g 802-11-wireless-security.psk con show "$con" 2>/dev/null || true)"
+        [[ -n "$psk" ]] || psk="$(wifi_psk_kwallet "$con" "$owner")"
     fi
     if [[ -z "$psk" ]] && { [[ -t 0 ]] || [[ -n "$ROOT" && -n "${D2S_PIPE_ANSWERS:-}" ]]; }; then
         IFS= read -r -s -p "Wi-Fi password for '$con' (kept root-only): " psk || psk=""
@@ -1474,6 +1475,24 @@ wifi_psk() {
     fi
     [[ ${#psk} -ge 8 && ${#psk} -le 63 ]] || [[ "$psk" =~ ^[0-9A-Fa-f]{64}$ ]] || return 1
     printf '%s' "$psk"
+}
+
+# NetworkManager asks KDE's agent only for its own desktop session: from SSH
+# or a root unit 'nmcli -s' comes back empty even with the owner logged in
+# (tc-vmh-01, 2026-12-18). The agent keeps it in KWallet, readable over the
+# owner's session bus while that session runs: {"psk":"..."} under
+# "{UUID};802-11-wireless-security" in the "Network Management" folder.
+wifi_psk_kwallet() {
+    local con="$1" owner="$2" uid uuid v
+    has_cmd kwallet-query && has_cmd python3 || return 0
+    uid="$({ getent passwd "$owner" || true; } | cut -d: -f3)"
+    [[ -n "$uid" && -e "$ROOT/run/user/$uid/bus" ]] || return 0
+    uuid="$({ nmcli -e no -g connection.uuid con show "$con" 2>/dev/null || true; } | head -1)"
+    [[ -n "$uuid" ]] || return 0
+    v="$(as_root runuser -u "$owner" -- env QT_QPA_PLATFORM=offscreen DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        timeout 20 kwallet-query -r "{$uuid};802-11-wireless-security" -f "Network Management" kdewallet 2>/dev/null || true)"
+    [[ -n "$v" ]] || return 0
+    python3 -I -c 'import json, sys; print(json.loads(sys.stdin.read()).get("psk", ""))' <<<"$v" 2>/dev/null || true
 }
 
 # nm_mod CON PSK ARGS... : nmcli con mod, with the password kept out of the
