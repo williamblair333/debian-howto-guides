@@ -67,6 +67,55 @@ esac'
 
 called() { grep -qF -- "$1" "$CALLS"; }
 
+# apt-config the way apt reads apt.conf.d: files in name order, the last scalar
+# wins, Origins-Pattern lists add up across files and #clear empties them.
+apt_config_stub() {
+    stub apt-config "$(cat <<'EOF'
+d="$D2S_ROOT/etc/apt/apt.conf.d"
+cat "$d"/* | grep -E '^[A-Za-z:-]+ "' | tac | awk '!seen[$1]++'
+cat "$d"/* | awk '
+  /^#clear Unattended-Upgrade::Origins-Pattern;/ { n = 0; next }
+  /Origins-Pattern *\{/ { inb = 1; next }
+  inb && /^ *\};/ { inb = 0; next }
+  inb { sub(/^ +/, ""); sub(/;$/, ""); o[++n] = $0 }
+  END { for (i = 1; i <= n; i++) print "Unattended-Upgrade::Origins-Pattern:: " o[i] ";" }'
+EOF
+)"
+}
+
+# NetworkManager with one Wi-Fi profile, each property a file under $R/.nm.
+# 'con mod' writes them; the owner's session answers with .nm/agent-psk.
+nm_stub() {
+    mkdir -p "$R/.nm" "$R/sys/class/net/wlan0/wireless" "$R/etc/NetworkManager"
+    stub nmcli "$(cat <<'EOF'
+s="$D2S_ROOT/.nm"
+case "$*" in
+  "radio wifi") cat "$s/radio" 2>/dev/null || echo enabled ;;
+  "radio wifi on") echo enabled >"$s/radio" ;;
+  "radio wifi off") echo disabled >"$s/radio" ;;
+  # real -g escapes ':' and '\' unless given -e no (nmcli 1.52)
+  *"-g GENERAL.CONNECTION device show wlan0") v="$(cat "$s/active" 2>/dev/null)"
+      [[ "$*" == *"-e no"* ]] || v="$(sed 's/[\\:]/\\&/g' <<<"$v")"; [[ -z "$v" ]] || echo "$v" ;;
+  "-t -f NAME,TYPE con show") cat "$s/list" 2>/dev/null ;;
+  *"-s -g 802-11-wireless-security.psk con show "*) v="$(cat "$s/agent-psk" 2>/dev/null)"
+      [[ "$*" == *"-e no"* ]] || v="$(sed 's/[\\:]/\\&/g' <<<"$v")"; [[ -z "$v" ]] || echo "$v" ;;
+  # a setting the profile lacks (an open network's wireless-security): no line, exit 10
+  "-e no -g "*" con show "*) [[ -f "$s/$4" ]] || exit 10; cat "$s/$4" ;;
+  "con mod "*) shift 3; while (($# >= 2)); do printf '%s\n' "$2" >"$s/$1"; shift 2; done ;;
+esac
+exit 0
+EOF
+)"
+    stub runuser 'shift 3; exec "$@"'
+    # tc-vmh-01 on 2026-12-18: tied to bill's KDE session and its wallet
+    printf 'user:bill\n' >"$R/.nm/connection.permissions"
+    printf '1 (agent-owned)\n' >"$R/.nm/802-11-wireless-security.psk-flags"
+    printf 'yes\n' >"$R/.nm/connection.autoconnect"
+    printf -- '-1\n' >"$R/.nm/connection.autoconnect-retries"
+    printf 'wpa-psk\n' >"$R/.nm/802-11-wireless-security.key-mgmt"
+}
+nm_get() { cat "$R/.nm/$1"; }
+
 # ---------------------------------------------------------------- helpers ----
 
 @test "ip_in_cidr: inside, outside, /0 and /32" {
@@ -500,6 +549,137 @@ esac'
     grep -qx 'options iwlmvm power_scheme=1' "$R/etc/modprobe.d/iwlmvm-power.conf"
 }
 
+@test "wifi: a user-only, wallet-password connection goes system-wide; password kept out of logs; undo restores (tc-vmh-01)" {
+    nm_stub
+    echo "Home Wifi" >"$R/.nm/active"
+    echo "correct horse 42" >"$R/.nm/agent-psk"
+    run "$SCRIPT" --check
+    [[ "$output" == *"FAIL  wifi up with nobody logged in"* ]]
+    run "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    called "runuser -u bill -- nmcli -w 20 -e no -s -g 802-11-wireless-security.psk con show Home Wifi"
+    [ -z "$(nm_get connection.permissions)" ]
+    [ "$(nm_get 802-11-wireless-security.psk-flags)" = 0 ]
+    [ "$(nm_get 802-11-wireless-security.psk)" = "correct horse 42" ]
+    [ "$(nm_get connection.autoconnect)" = yes ]
+    [ "$(nm_get connection.autoconnect-retries)" = 0 ]
+    # the saved profile only: never re-activated, so SSH over it stays up
+    ! called "nmcli con up"
+    ! called "reapply"
+    [[ "$output" != *"correct horse"* ]]
+    ! grep -rq "correct horse" "$R/var/lib/desktop-to-server"
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    wifi up with nobody logged in"* ]]
+    run "$SCRIPT" --undo -y
+    [ "$status" -eq 0 ]
+    [ "$(nm_get connection.permissions)" = user:bill ]
+    [ "$(nm_get 802-11-wireless-security.psk-flags)" = 1 ]
+    [ "$(nm_get connection.autoconnect-retries)" = -1 ]
+}
+
+@test "wifi: a password with ':' and '\\' is stored as is, not as nmcli's escaped form (review)" {
+    nm_stub
+    echo "Home:5G" >"$R/.nm/active"
+    printf '%s\n' 'pa:ss\word1' >"$R/.nm/agent-psk"
+    run "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    called "runuser -u bill -- nmcli -w 20 -e no -s -g 802-11-wireless-security.psk con show Home:5G"
+    [ "$(nm_get 802-11-wireless-security.psk)" = 'pa:ss\word1' ]
+    grep -q '^nm-wifi Home:5G|user:bill|1|yes|-1$' "$R/var/lib/desktop-to-server/manifest"
+}
+
+@test "wifi: the password never reaches sudo's command line (sudo logs it) (review)" {
+    nm_stub
+    echo "Home Wifi" >"$R/.nm/active"
+    echo "s3cret-sudo-pass" >"$R/.nm/agent-psk"
+    stub sudo '[[ "$1" == -v ]] && exit 0; exec "$@"'
+    run env D2S_SUDO=sudo "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    [ "$(nm_get 802-11-wireless-security.psk)" = s3cret-sudo-pass ]
+    ! grep '^sudo ' "$CALLS" | grep -q s3cret
+}
+
+@test "wifi: an open network (no wireless-security setting) goes system-wide and then checks OK (review)" {
+    nm_stub
+    echo "Cafe" >"$R/.nm/active"
+    rm "$R/.nm/802-11-wireless-security.psk-flags" "$R/.nm/802-11-wireless-security.key-mgmt"
+    run "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    ! called "runuser"
+    grep -q '^nm-wifi Cafe|user:bill||yes|-1$' "$R/var/lib/desktop-to-server/manifest"
+    [ ! -e "$R/.nm/802-11-wireless-security.psk-flags" ]
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    wifi up with nobody logged in"* ]]
+    run "$SCRIPT" --undo -y
+    [ "$(nm_get connection.permissions)" = user:bill ]
+    [ ! -e "$R/.nm/802-11-wireless-security.psk-flags" ]
+}
+
+@test "wifi: a '|' in the connection name is left alone (it would break the undo line)" {
+    nm_stub
+    echo "a|b" >"$R/.nm/active"
+    run "$SCRIPT" --apply -y --only wifi
+    [[ "$output" == *"has a '|' in its name"* ]]
+    ! called "nmcli con mod"
+}
+
+@test "wifi: no password to be had (no session, no terminal): nothing changed, says why" {
+    nm_stub
+    echo "Home Wifi" >"$R/.nm/active"
+    run "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"nothing changed"* ]]
+    ! called "nmcli con mod"
+    ! grep -q nm-wifi "$R/var/lib/desktop-to-server/manifest" 2>/dev/null
+    [ "$(nm_get connection.permissions)" = user:bill ]
+}
+
+@test "wifi: the password typed at the terminal is used when no session has it" {
+    nm_stub
+    echo "Home Wifi" >"$R/.nm/active"
+    run bash -c "printf 'typed-pass-9\n' | D2S_PIPE_ANSWERS=1 '$SCRIPT' --apply -y --only wifi"
+    [ "$status" -eq 0 ]
+    [ "$(nm_get 802-11-wireless-security.psk)" = typed-pass-9 ]
+    [ -z "$(nm_get connection.permissions)" ]
+}
+
+@test "wifi: Wi-Fi down and radio off: radio on, saved connections fixed; undo turns the radio back off" {
+    nm_stub
+    echo disabled >"$R/.nm/radio"
+    printf 'Wired connection 1:802-3-ethernet\nHome\\:Net:802-11-wireless\n' >"$R/.nm/list"
+    printf '0\n' >"$R/.nm/802-11-wireless-security.psk-flags"
+    run "$SCRIPT" --check
+    [[ "$output" == *"FAIL  wifi up with nobody logged in"* ]]
+    run "$SCRIPT" --apply -y --only wifi
+    [ "$status" -eq 0 ]
+    called "nmcli radio wifi on"
+    called "nmcli con mod Home:Net connection.permissions  connection.autoconnect yes connection.autoconnect-retries 0"
+    ! called "runuser"
+    [ ! -e "$R/.nm/802-11-wireless-security.psk" ]
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    wifi up with nobody logged in"* ]]
+    run "$SCRIPT" --undo -y
+    [ "$(nm_get radio)" = disabled ]
+    [ "$(nm_get connection.permissions)" = user:bill ]
+    ! called "nmcli con mod Home:Net connection.permissions user:bill connection.autoconnect yes connection.autoconnect-retries -1 802-11-wireless-security.psk-flags"
+}
+
+@test "wifi: systemd-networkd managing wlan0 FAILs --check and is pointed out" {
+    nm_stub
+    echo "Home Wifi" >"$R/.nm/active"
+    printf '\n' >"$R/.nm/connection.permissions"
+    printf '0\n' >"$R/.nm/802-11-wireless-security.psk-flags"
+    printf '0\n' >"$R/.nm/connection.autoconnect-retries"
+    stub networkctl 'echo "  3 wlan0 wlan routable configured"'
+    run "$SCRIPT" --check
+    [[ "$output" == *"FAIL  wifi up with nobody logged in"* ]]
+    run "$SCRIPT" --apply -y --only wifi
+    [[ "$output" == *"systemd-networkd manages wlan0"* ]]
+    stub networkctl 'echo "  3 wlan0 wlan routable unmanaged"'
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    wifi up with nobody logged in"* ]]
+}
+
 @test "battery undo: the old threshold goes back (firmware may keep it across boots)" {
     export D2S_INIT=sysvinit
     mkdir -p "$R/sys/class/dmi/id" "$R/sys/class/power_supply/BAT0"
@@ -568,14 +748,60 @@ esac'
     echo unattended-upgrades >>"$R/.pkgs"
     mkdir -p "$R/etc/apt/apt.conf.d"
     printf 'APT::Periodic::Unattended-Upgrade "0";\n' >"$R/etc/apt/apt.conf.d/51unattended-upgrades-config"
-    # stub apt-config the way apt reads it: files in name order, last value wins
-    stub apt-config 'cat "$D2S_ROOT"/etc/apt/apt.conf.d/* | grep -v "^#" | tac | awk "!seen[\$1]++"'
+    apt_config_stub
     run "$SCRIPT" --apply -y --only updates
     [ "$status" -eq 0 ]
     [ -f "$R/etc/apt/apt.conf.d/99desktop-to-server-periodic" ]
     [[ "$output" == *"Security updates on"* ]]
     run "$SCRIPT" --check
     [[ "$output" == *"OK    unattended upgrades on"* ]]
+}
+
+@test "updates: MX's everything-origins FAIL --check; apply pins Debian-Security; undo removes the pin (tc-vmh-01)" {
+    echo unattended-upgrades >>"$R/.pkgs"
+    mkdir -p "$R/etc/apt/apt.conf.d"
+    printf 'APT::Periodic::Unattended-Upgrade "1";\n' >"$R/etc/apt/apt.conf.d/20auto-upgrades"
+    cat >"$R/etc/apt/apt.conf.d/51unattended-upgrades-origins" <<'EOF'
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename},label=Debian-Security";
+    "o=MX repository,a=mx,n=${distro_codename},l=MX repository,c=main";
+    "o=Google LLC";
+};
+EOF
+    apt_config_stub
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    unattended upgrades on"* ]]
+    [[ "$output" == *"FAIL  updates security-only"* ]]
+    run "$SCRIPT" --apply -y --only updates
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Security updates on"* ]]
+    f="$R/etc/apt/apt.conf.d/99desktop-to-server-origins"
+    grep -qx '#clear Unattended-Upgrade::Origins-Pattern;' "$f"
+    grep -qx '#clear Unattended-Upgrade::Allowed-Origins;' "$f"
+    grep -qF '"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";' "$f"
+    run "$SCRIPT" --check
+    [[ "$output" == *"OK    updates security-only"* ]]
+    run "$SCRIPT" --apply -y --only updates
+    [[ "$output" == *"security updates only"* ]]
+    run "$SCRIPT" --undo -y
+    [ ! -e "$f" ]
+    [ -f "$R/etc/apt/apt.conf.d/51unattended-upgrades-origins" ]
+}
+
+@test "updates: a later file that adds a source back is reported, not called OK" {
+    echo unattended-upgrades >>"$R/.pkgs"
+    mkdir -p "$R/etc/apt/apt.conf.d"
+    printf 'Unattended-Upgrade::Origins-Pattern {\n    "o=Brave Software";\n};\n' >"$R/etc/apt/apt.conf.d/99zz-brave"
+    apt_config_stub
+    run "$SCRIPT" --apply -y --only updates
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"still allows non-security sources: o=Brave Software"* ]]
+    [[ "$output" != *"Security updates on"* ]]
+}
+
+@test "updates: security-only is n/a while unattended-upgrades is off" {
+    run "$SCRIPT" --check
+    [[ "$output" == *"n/a   updates security-only"* ]]
 }
 
 @test "updates check survives a huge apt-config dump (grep -q + pipefail SIGPIPE, tc-vmh-01)" {

@@ -13,6 +13,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely:
 
 ---
 
+## 2026-12-18 — desktop-to-server.sh 1.1.0: security-only updates, Wi-Fi up with nobody logged in
+
+### Fixed
+- §7 said "security updates", but on MX unattended-upgrades took everything MX's
+  origin lists allow: every MX repo, Debian `-updates`, Google, Brave, Steam and
+  more. tc-vmh-01 upgraded 497 packages that way on 2026-12-18. `--apply` now
+  writes `99desktop-to-server-origins`, which uses `#clear` to empty both lists
+  and then allows Debian-Security only. A new `--check` line, "updates
+  security-only", FAILs on any other source, whichever file adds it. `--undo`
+  removes the pin.
+- §9 left the Wi-Fi connection tied to the desktop login (`permissions
+  user:bill`, password agent-owned in KWallet). When a `wpasupplicant` upgrade
+  dropped it, nothing reconnected for an hour. `--apply` now makes each Wi-Fi
+  connection system-wide: all users, password kept by NetworkManager,
+  autoconnect retried forever, and the radio on. It edits the saved profile
+  only, so SSH over Wi-Fi stays up. It gets the password from the owner's
+  desktop session or asks at the terminal. If it can't get one, it changes
+  nothing. The password never reaches the script's log, the transcript or
+  sudo's command log. It is read with `nmcli -e no`, so a `:` or `\` in it
+  isn't stored escaped. Each property is read on its own, so open networks
+  parse correctly. A new
+  `--check` line, "wifi up with nobody logged in", FAILs on a login-tied
+  connection, the radio off, or systemd-networkd managing the Wi-Fi interface.
+  `--undo` restores the old permissions, password flags, autoconnect and radio.
+  Asked for by the Uncle-J-s-Refinery session
+  (`requests/inbox/2026-12-18-tc-vmh-01-wifi-drop.md`).
+
 ## 2026-12-17 — tmux guide: per-window logging actually logs
 
 ### Fixed

@@ -21,7 +21,7 @@ set -euo pipefail
 # job control, which lastpipe needs.)
 shopt -s lastpipe
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 PROG="$(basename "$0")"
 # Test hooks. D2S_ROOT prefixes every file path, D2S_INIT forces the init
 # system, D2S_SUDO replaces "sudo" (empty = run as is). Unset in real use.
@@ -596,6 +596,28 @@ check_updates() {
     # Without systemd, apt's daily run comes from cron (/etc/cron.daily/apt-compat).
     [[ "$INIT" == systemd ]] || { has_pkg cron && pgrep -x cron >/dev/null; }
 }
+# The sources unattended-upgrades may upgrade from, one a line: its
+# Origins-Pattern and Allowed-Origins lists after apt has read every file.
+uu_origins() {
+    local t
+    t="$(apt-config dump 2>/dev/null || true)"
+    sed -nE 's/^Unattended-Upgrade::(Origins-Pattern|Allowed-Origins):: "(.*)";$/\2/p' <<<"$t"
+}
+os_id() { awk -F= '$1 == "ID" { gsub(/"/, "", $2); print $2; exit }' "$ROOT/etc/os-release" 2>/dev/null || true; }
+# §7 promises security updates. MX's own origin lists allow every MX repo plus
+# Google, Brave, Steam, Dropbox...: tc-vmh-01 upgraded 497 packages on its own,
+# wpasupplicant among them, and lost its Wi-Fi (2026-12-18).
+check_updates_security() {
+    { has_pkg unattended-upgrades && apt_unattended_on; } || return 2
+    [[ "$(os_id)" != raspbian ]] || return 2   # Raspbian has no separate security suite
+    local o n=0
+    while IFS= read -r o; do
+        [[ -n "$o" ]] || continue
+        n=$((n + 1))
+        [[ "${o,,}" == *security* ]] || return 1
+    done <<<"$(uu_origins)"
+    (( n > 0 ))
+}
 check_firewall() { has_cmd ufw && as_root ufw status 2>/dev/null | grep '^Status: active' >/dev/null; }
 check_wifi() {
     local ifs i
@@ -604,6 +626,66 @@ check_wifi() {
     for i in $ifs; do
         iw dev "$i" get power_save 2>/dev/null | grep 'Power save: off' >/dev/null || return 1
     done
+}
+# Wi-Fi connections §9 looks after: the ones active on a Wi-Fi device, else
+# (Wi-Fi down, the case that matters) every saved Wi-Fi connection. A line each.
+wifi_cons() {
+    has_cmd nmcli || return 0
+    local i c line found=false
+    for i in $(wifi_ifaces); do
+        # -e no: -g escapes ':' and '\' by default (nmcli 1.52), so 'Home:5G' would read 'Home\:5G'
+        c="$({ nmcli -e no -g GENERAL.CONNECTION device show "$i" 2>/dev/null || true; } | head -1)"
+        if [[ -n "$c" && "$c" != "--" ]]; then printf '%s\n' "$c"; found=true; fi
+    done
+    $found && return 0
+    { nmcli -t -f NAME,TYPE con show 2>/dev/null || true; } | while IFS= read -r line; do
+        [[ "${line##*:}" == 802-11-wireless ]] || continue
+        line="${line%:*}"; line="${line//\\:/:}"; printf '%s\n' "${line//\\\\/\\}"
+    done
+    return 0
+}
+# wifi_con_state CON -> permissions|psk-flags|autoconnect|retries|key-mgmt
+# One property a call: asked together, nmcli leaves out the lines of a setting
+# the profile doesn't have (an open network has no wireless-security), and the
+# fields after it shift. Empty autoconnect means the profile couldn't be read.
+wifi_con_state() {
+    local f out=()
+    for f in connection.permissions 802-11-wireless-security.psk-flags connection.autoconnect \
+             connection.autoconnect-retries 802-11-wireless-security.key-mgmt; do
+        out+=("$({ nmcli -e no -g "$f" con show "$1" 2>/dev/null || true; } | head -1)")
+    done
+    (IFS='|'; printf '%s\n' "${out[*]}")
+}
+# Up with nobody logged in: no user-only permissions, the password kept by
+# NetworkManager (psk-flags 0, not a desktop wallet), autoconnect on and
+# retried forever. tc-vmh-01 (2026-12-18): a wpasupplicant upgrade dropped
+# its user:bill, agent-owned Wi-Fi and nothing brought it back for an hour.
+wifi_con_ok() {   # wifi_con_ok STATE
+    local perms flags auto retries
+    IFS='|' read -r perms flags auto retries _ <<<"$1"
+    [[ -z "$perms" && "${flags%% *}" =~ ^0?$ && "$auto" == yes && "$retries" == 0 ]]
+}
+# Prints the Wi-Fi interfaces systemd-networkd manages (beside NetworkManager,
+# two managers fight over them); returns 0 when there is one.
+networkd_wifi() {
+    has_cmd networkctl || return 1
+    local i st rc=1
+    for i in $(wifi_ifaces); do
+        st="$({ networkctl list --no-legend "$i" 2>/dev/null || true; } | awk '{ print $NF; exit }')"
+        if [[ -n "$st" && "$st" != unmanaged ]]; then printf '%s\n' "$i"; rc=0; fi
+    done
+    return $rc
+}
+check_wifi_system() {
+    [[ -n "$(wifi_ifaces)" ]] && has_cmd nmcli || return 2
+    local cons c
+    cons="$(wifi_cons)"
+    [[ -n "$cons" ]] || return 2
+    [[ "$(nmcli radio wifi 2>/dev/null || true)" == enabled ]] || return 1
+    while IFS= read -r c; do
+        wifi_con_ok "$(wifi_con_state "$c")" || return 1
+    done <<<"$cons"
+    ! networkd_wifi >/dev/null
 }
 check_battery() {
     is_laptop || return 2
@@ -669,8 +751,10 @@ do_check() {
     report "ssh root login off (§6)"         check_ssh_root
     report "ssh keepalive on (§6)"           check_ssh_keepalive
     report "unattended upgrades on (§7)"     check_updates
+    report "updates security-only (§7)"      check_updates_security
     report "firewall active (§8)"            check_firewall
     report "wifi power save off (§9)"        check_wifi
+    report "wifi up with nobody logged in (§9)" check_wifi_system
     report "battery charge capped (§11)"     check_battery
     report "pi not throttled (§12)"          check_pi
     report "logs kept across reboots (§13)"  check_logs
@@ -1147,11 +1231,16 @@ step_ssh() {
 }
 
 APT_PERIODIC=/etc/apt/apt.conf.d/99desktop-to-server-periodic
+UU_ORIGINS=/etc/apt/apt.conf.d/99desktop-to-server-origins
 
 step_updates() {
     title "Security updates without you (§7)"
-    if check_updates; then ok "unattended-upgrades is on"; return 0; fi
+    local sec=0
+    check_updates_security || sec=$?
+    if check_updates && (( sec != 1 )); then ok "unattended-upgrades is on, security updates only"; return 0; fi
     info "Plan: install unattended-upgrades: security updates daily, never an automatic reboot."
+    info "      Only Debian's security repo: everything else (MX lists add MX, Google, Brave,"
+    info "      Steam...) waits for you to run 'apt upgrade', so no surprise upgrades."
     [[ "$INIT" == systemd ]] || info "      Without systemd the daily run comes from cron, so cron is set up too."
     confirm "Turn on automatic security updates?" || { info "Skipped."; return 0; }
     pkg_install unattended-upgrades apt-listchanges
@@ -1163,15 +1252,31 @@ step_updates() {
         | write_file "$APT_PERIODIC"
     printf '%s (§7)\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Remove-Unused-Kernel-Packages "true";\n' "$MARK" \
         | write_file /etc/apt/apt.conf.d/52unattended-upgrades-local
+    # Origin lists add up across files; #clear is the only way to empty one
+    # (apt.conf(5)). MX rewrites its 51unattended-upgrades-*origins files on
+    # updates, so ours sorts after them instead of editing them.
+    if [[ "$(os_id)" != raspbian ]]; then
+        { printf '%s (§7): security updates only\n' "$MARK"
+          # shellcheck disable=SC2016  # ${distro_codename} is for unattended-upgrades to expand
+          printf '%s\n' '#clear Unattended-Upgrade::Origins-Pattern;' '#clear Unattended-Upgrade::Allowed-Origins;' \
+              'Unattended-Upgrade::Origins-Pattern {' \
+              '    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";' \
+              '    "origin=Debian,codename=${distro_codename},label=Debian-Security";' '};'
+        } | write_file "$UU_ORIGINS"
+    fi
     if ! $DRY_RUN && ! apt_unattended_on; then
         warn "Written, but apt still reads Unattended-Upgrade as off: a file in /etc/apt/apt.conf.d sorting after"
         warn "${APT_PERIODIC##*/} overrides it. Find it: grep -l 'Unattended-Upgrade \"0\"' /etc/apt/apt.conf.d/*"
         return 0
     fi
-    ok "Security updates on. When one needs a reboot, /var/run/reboot-required appears."
-    if grep -qi '^ID=mx' "$ROOT/etc/os-release" 2>/dev/null; then
-        info "MX: its own repo isn't in the allowed origins; MX packages still need 'apt upgrade'."
+    sec=0
+    $DRY_RUN || check_updates_security || sec=$?
+    if (( sec == 1 )); then
+        warn "Written, but apt still allows non-security sources: $(uu_origins | grep -vi security | paste -sd' ')"
+        warn "A file in /etc/apt/apt.conf.d sorting after ${UU_ORIGINS##*/} adds them back."
+        return 0
     fi
+    ok "Security updates on. When one needs a reboot, /var/run/reboot-required appears."
 }
 
 step_firewall() {
@@ -1234,7 +1339,12 @@ step_firewall() {
 }
 
 step_wifi() {
-    title "Wi-Fi power save (§9)"
+    title "Wi-Fi (§9)"
+    wifi_powersave
+    wifi_system
+}
+
+wifi_powersave() {
     local ifs i drv nm=true tlp_file=/etc/tlp.d/90-server-wifi.conf
     local nm_file=/etc/NetworkManager/conf.d/99-wifi-powersave-off.conf
     ifs="$(wifi_ifaces)"
@@ -1278,6 +1388,111 @@ step_wifi() {
         run tlp start >/dev/null || true
     fi
     ok "Wi-Fi power save off"
+}
+
+# Wi-Fi that comes up at boot and after any drop, whoever is logged in (a
+# desktop, a text console, nobody). 'nmcli con mod' only: it edits the saved
+# profile and leaves the live link alone ('device reapply' would apply it), so
+# an SSH session over this Wi-Fi stays up.
+wifi_system() {
+    [[ -n "$(wifi_ifaces)" ]] || return 0
+    if ! has_cmd nmcli; then
+        warn "No NetworkManager: check your network tool brings Wi-Fi up at boot without a login."
+        return 0
+    fi
+    if [[ "$(nmcli radio wifi 2>/dev/null || true)" != enabled ]]; then
+        info "Plan: turn the Wi-Fi radio on (NetworkManager keeps it on across reboots)."
+        if confirm "Turn the Wi-Fi radio on?"; then
+            manifest_add "nm-radio-wifi off"
+            run nmcli radio wifi on
+        fi
+    fi
+    local cons=() c nd
+    mapfile -t cons < <(wifi_cons)
+    (( ${#cons[@]} )) || info "No saved Wi-Fi connection."
+    for c in "${cons[@]}"; do
+        [[ -n "$c" ]] && wifi_con_to_system "$c"
+    done
+    if nd="$(networkd_wifi)"; then
+        nd="${nd//$'\n'/ }"
+        warn "systemd-networkd manages $nd as well as NetworkManager: they fight over it."
+        warn "Find the .network file that matches it (networkctl status $nd) and remove that match,"
+        warn "or, if NetworkManager runs everything: systemctl disable --now systemd-networkd"
+    fi
+    return 0
+}
+
+wifi_con_to_system() {
+    local con="$1" st perms flags auto retries key psk="" old_flags="" owner
+    if [[ "$con" == *"|"* ]]; then   # '|' separates the fields of its undo line
+        warn "Wi-Fi '$con' has a '|' in its name; left alone. Rename it (nmcli con mod ... connection.id NEW) and run again."
+        return 0
+    fi
+    st="$(wifi_con_state "$con")"
+    if wifi_con_ok "$st"; then ok "Wi-Fi '$con' comes up with nobody logged in"; return 0; fi
+    IFS='|' read -r perms flags auto retries key <<<"$st"
+    [[ -n "$auto" ]] || { warn "Can't read Wi-Fi connection '$con' (nmcli con show); left alone."; return 0; }
+    flags="${flags%% *}"
+    owner="${perms#user:}"; owner="${owner%%[:,]*}"
+    info "Wi-Fi '$con' leans on a login: users '${perms:-all}', password flags ${flags:-0}, autoconnect ${auto:-?}, retries ${retries:-?}."
+    info "Plan: for all users; password kept by NetworkManager (root-only, in"
+    info "      /etc/NetworkManager/system-connections) instead of a desktop wallet; autoconnect"
+    info "      on, retried forever. The saved profile only: the link stays up, SSH too."
+    local args=(connection.permissions "" connection.autoconnect yes connection.autoconnect-retries 0)
+    if [[ "$key" =~ ^(wpa-psk|sae)$ && "${flags:-0}" != 0 ]]; then
+        args+=(802-11-wireless-security.psk-flags 0)
+        old_flags="$flags"
+    elif [[ "$key" == wpa-eap* ]]; then
+        warn "'$con' logs in with 802.1X: its password stays where it is; store it for all users by hand."
+    fi
+    confirm "Make Wi-Fi '$con' come up with nobody logged in?" || { info "Skipped."; return 0; }
+    if [[ -n "$old_flags" ]]; then
+        if $DRY_RUN; then psk="(password)"
+        elif ! psk="$(wifi_psk "$con" "$owner")"; then
+            warn "No password for '$con', so nothing changed (a half change wouldn't come up either)."
+            warn "Run this again while ${owner:-its owner} is logged in to the desktop, or at a terminal to type it."
+            return 0
+        fi
+    fi
+    manifest_add "nm-wifi $con|$perms|$old_flags|$auto|$retries"
+    nm_mod "$con" "$psk" "${args[@]}" || { warn "nmcli couldn't change '$con'"; return 0; }
+    ok "Wi-Fi '$con' now comes up at boot and after a drop, with nobody logged in"
+}
+
+# wifi_psk CON OWNER -> the password on stdout, or 1. A password the desktop
+# wallet holds only reaches someone in that user's session, so ask as the
+# owner first (works while they're logged in); else ask at the terminal.
+wifi_psk() {
+    local con="$1" owner="${2:-${SUDO_USER:-}}" psk=""
+    if [[ -n "$owner" && "$owner" != root ]]; then
+        # -e no: plain -g prints 'pa:ss\word' as 'pa\:ss\\word', and that would be stored
+        psk="$(as_root runuser -u "$owner" -- nmcli -w 20 -e no -s -g 802-11-wireless-security.psk con show "$con" 2>/dev/null || true)"
+    fi
+    if [[ -z "$psk" ]] && { [[ -t 0 ]] || [[ -n "$ROOT" && -n "${D2S_PIPE_ANSWERS:-}" ]]; }; then
+        IFS= read -r -s -p "Wi-Fi password for '$con' (kept root-only): " psk || psk=""
+        printf '\n' >&2
+    fi
+    [[ ${#psk} -ge 8 && ${#psk} -le 63 ]] || [[ "$psk" =~ ^[0-9A-Fa-f]{64}$ ]] || return 1
+    printf '%s' "$psk"
+}
+
+# nm_mod CON PSK ARGS... : nmcli con mod, with the password kept out of the
+# log, the transcript, dry-run output and sudo's own log: sudo records its
+# command line (COMMAND=...), so the password goes in on stdin and only the
+# root shell puts it on nmcli's line, for the moment nmcli runs.
+nm_mod() {
+    local con="$1" psk="$2"; shift 2
+    local shown="$*"
+    [[ -z "$psk" ]] || shown+=" 802-11-wireless-security.psk <hidden>"
+    if $DRY_RUN; then printf '%s+ nmcli con mod %s %s%s\n' "$C_BLD" "$con" "$shown" "$C_OFF"; return 0; fi
+    log "run: nmcli con mod $con $shown"
+    if [[ -n "$psk" ]]; then
+        # shellcheck disable=SC2016  # expanded by the root shell, not here
+        printf '%s\n' "$psk" | as_root bash -c 'IFS= read -r p; c="$1"; shift; exec nmcli con mod "$c" "$@" 802-11-wireless-security.psk "$p"' \
+            nm_mod "$con" "$@"
+    else
+        as_root nmcli con mod "$con" "$@"
+    fi
 }
 
 step_wol() {
@@ -1506,6 +1721,15 @@ do_undo() {
             nm-wol)
                 local wol="${arg#*|}"
                 run nmcli con mod "${arg%%|*}" 802-3-ethernet.wake-on-lan "$wol" || true ;;
+            nm-wifi)        # nm-wifi CON|permissions|psk-flags (empty: untouched)|autoconnect|retries
+                local wcon="${arg%%|*}" wp wf wa wr wargs
+                IFS='|' read -r wp wf wa wr <<<"${arg#*|}"
+                wargs=(connection.permissions "$wp" connection.autoconnect "${wa:-yes}" connection.autoconnect-retries "${wr:--1}")
+                [[ -z "$wf" ]] || wargs+=(802-11-wireless-security.psk-flags "$wf")
+                run nmcli con mod "$wcon" "${wargs[@]}" || true
+                info "Wi-Fi '$wcon' is back to users '${wp:-all}'${wf:+, password in the desktop wallet}; the link stays up until it drops."
+                [[ -z "$wp" ]] || warn "If ${wp#user:} isn't logged in to the desktop, '$wcon' won't come back after a drop or reboot." ;;
+            nm-radio-wifi)  run nmcli radio wifi "$arg" || true ;;
             pkg)            pkgs+=("$arg") ;;
             *)              warn "Unknown manifest line, left alone: $line" ;;
         esac

@@ -330,13 +330,22 @@ sudo tee /etc/apt/apt.conf.d/52unattended-upgrades-local >/dev/null <<'EOF'
 Unattended-Upgrade::Automatic-Reboot "false";
 Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
 EOF
+sudo tee /etc/apt/apt.conf.d/99desktop-to-server-origins >/dev/null <<'EOF'
+#clear Unattended-Upgrade::Origins-Pattern;
+#clear Unattended-Upgrade::Allowed-Origins;
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+    "origin=Debian,codename=${distro_codename},label=Debian-Security";
+};
+EOF
 apt-config dump | grep 'Periodic::Unattended-Upgrade'     # must say "1"
+apt-config dump | grep -E 'Unattended-Upgrade::(Origins-Pattern|Allowed-Origins)::'   # every line must say security
 sudo unattended-upgrade --dry-run --debug 2>&1 | grep -E 'Allowed origins|Packages that will be upgraded'
 ```
 
 - **Why `99`, not Debian's usual `20auto-upgrades`:** apt reads `/etc/apt/apt.conf.d/` in name order and the last value wins. MX ships `02periodic` and `51unattended-upgrades-config`, and both set `Unattended-Upgrade "0"`. A `20` file loses to `51`, and nothing reports it (seen on tc-vmh-01, 2026-12-17). The `apt-config` line is the real check. The MX Updater's auto-update toggle edits `51…`, so with this file in place that toggle no longer turns it off.
 
-- The default only installs from **Debian security** (and Pi OS's equivalent). MX's own repo isn't in the allowed origins; MX packages still need a manual `apt upgrade`.
+- **Security updates only, on MX too.** Debian's default list is security-only, but MX's `51unattended-upgrades-origins` and `-default-origins` allow Debian `-updates`, every MX repo, and the third-party repos (Google, Brave, Steam, Dropbox, TeamViewer). On tc-vmh-01 that upgraded 497 packages unattended on 2026-12-18, `wpasupplicant` among them, and the Wi-Fi went down for an hour (§9). The lists add up across files, so a later file can't just set a new one. `#clear` is the only way to empty a list (`man apt.conf`). MX rewrites its `51…` files on updates, so the pin goes in a `99` file that sorts after them. Everything else waits for a manual `apt upgrade`. Raspbian (32-bit Pi OS) has no separate security suite, so the script leaves its list alone there.
 - `Automatic-Reboot "false"`: kernel and libc updates install but don't apply until a reboot. When one is waiting, `/var/run/reboot-required` exists. Check for it when you log in, and reboot at a time you choose.
 - Logs: `/var/log/unattended-upgrades/`.
 - **sysVinit**: apt's systemd timers don't run. The daily run comes from cron instead (`/etc/cron.daily/apt-compat`), so `cron` must be installed and running: `sudo apt install --yes cron && sudo service cron start`.
@@ -400,6 +409,18 @@ Wired is better: lower latency, no power-save stalls, and bridged VMs work. If W
   printf 'WIFI_PWR_ON_AC=off\nWIFI_PWR_ON_BAT=off\nUSB_AUTOSUSPEND=0\n' | sudo tee /etc/tlp.d/90-server-wifi.conf
   sudo tlp start
   ```
+
+- **Make the connection come up with nobody logged in.** A Wi-Fi network you joined from the desktop belongs to your login. Its `connection.permissions` is `user:YOU`, and its password sits in the desktop wallet (`psk-flags 1`, agent-owned). It comes up only while that desktop session runs and can unlock the wallet. At a text console, over SSH or after a headless boot, it stays down. When it drops, NetworkManager can't get the password to reconnect. On tc-vmh-01 (2026-12-18), an unattended `wpasupplicant` upgrade restarted the supplicant. NetworkManager went `supplicant-failed`, then `disconnected`, and stayed there for an hour until someone clicked it in Plasma. Make it a system connection, with the password kept by NetworkManager and autoconnect retried forever:
+
+  ```bash
+  nmcli -g connection.permissions,802-11-wireless-security.psk-flags con show "MyWifi"   # user:you / 1 = tied to a login
+  sudo nmcli con mod "MyWifi" connection.permissions "" connection.autoconnect yes \
+      connection.autoconnect-retries 0 802-11-wireless-security.psk-flags 0 \
+      802-11-wireless-security.psk 'the-wifi-password'
+  sudo nmcli radio wifi on
+  ```
+
+  `con mod` changes the saved profile, not the live link, so it's safe over SSH. The password then lives in `/etc/NetworkManager/system-connections/` (root only, mode 600). The script gets it from your desktop session while you're logged in, or asks for it at the terminal. If it can't get the password, it changes nothing. If `systemd-networkd` also runs, `networkctl list` must show the Wi-Fi interface as `unmanaged`. Otherwise two managers fight over it.
 
 - **Pi**: the onboard Broadcom chip (`brcmfmac`) has power save **on** by default, and Pi servers on Wi-Fi are where it bites most. The NetworkManager drop-in above covers Raspberry Pi OS Bookworm and later. The uplink guide's Intel `iwlmvm` step does not apply to a Pi.
 - What else breaks on Wi-Fi (bridged VMs, macvlan containers, Wake-on-LAN): [debian-wifi-uplink-guide.md](debian-wifi-uplink-guide.md).
@@ -552,6 +573,7 @@ chk "ssh active"                 'systemctl is-active --quiet ssh'
 chk "ssh password login off"     'sudo sshd -T | grep -qx "passwordauthentication no"'
 chk "ssh root login off"         'sudo sshd -T | grep -qx "permitrootlogin no"'
 chk "unattended-upgrades on"     'apt-config dump | grep -q "APT::Periodic::Unattended-Upgrade \"1\""'
+chk "updates security-only"      '! apt-config dump | grep -E "^Unattended-Upgrade::(Origins-Pattern|Allowed-Origins)::" | grep -qvi security'
 chk "firewall active"            'sudo ufw status | grep -q "Status: active"'
 chk "journal persistent"         '[ -d /var/log/journal ]'
 chk "watchdog armed"             '[ "$(systemctl show -p RuntimeWatchdogUSec --value)" != 0 ]'
@@ -561,6 +583,8 @@ chk "wifi power save off (if wifi)" '! iw dev 2>/dev/null | grep -q Interface ||
 chk "lid ignored (laptop)"       '! ls /proc/acpi/button/lid >/dev/null 2>&1 || grep -rqs "^HandleLidSwitch=ignore" /etc/systemd/logind.conf.d/'
 chk "pi not throttled (pi)"      '! command -v vcgencmd || vcgencmd get_throttled | grep -qx "throttled=0x0"'
 ```
+
+For a Wi-Fi server, also check that the connection doesn't depend on a login: `nmcli -g connection.permissions,802-11-wireless-security.psk-flags,connection.autoconnect-retries con show "MyWifi"` should print an empty line, then `0`, then `0` (§9). `desktop-to-server.sh --check` does this for every Wi-Fi connection.
 
 The Wi-Fi line FAILs if **any** interface still reports power save on. (The old line, `grep -qv on`, passed as long as one line lacked "on".)
 
